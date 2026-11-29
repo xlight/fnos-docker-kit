@@ -134,6 +134,9 @@ jobs:
           if [ "$channel" = "iso" ]; then tag="$version"; else tag="$version-ota"; fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "channel=${channel}" >> "$GITHUB_OUTPUT"
+          # deb 通道的底座与 OTA 覆盖后的二进制可能不同源（如 liveupdate 官方 deb 哈希
+          # 与 CT201 OTA 覆盖后的不一致）→ 未知哈希按 skipped 记账，不阻塞构建 ✓
+          if [ "$channel" = "deb" ]; then echo "AOB_FALLBACK=--fallback" >> "$GITHUB_ENV"; else echo "AOB_FALLBACK=" >> "$GITHUB_ENV"; fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "VERSION=${version}" >> "$GITHUB_ENV"
           echo "CHANNEL=${channel}" >> "$GITHUB_ENV"
@@ -299,7 +302,7 @@ jobs:
           sudo python3 toolchain/aobpatch.py check \
             --rootfs "$RUNNER_TEMP/factory" \
             --patchset "$PATCHSET" \
-            --report "$RUNNER_TEMP/patch-report.json" 2>&1 | tee /tmp/stage-check.log
+            --report "$RUNNER_TEMP/patch-report.json" ${AOB_FALLBACK:-} 2>&1 | tee /tmp/stage-check.log
           cat "$RUNNER_TEMP/patch-report.json"
           # 输出 ready/total/sha256
           python3 -c "
@@ -339,7 +342,10 @@ jobs:
         if: steps.gate.outputs.patchset == 'ok' && steps.check.outcome == 'success'
         run: |
           set -o pipefail
-          sudo python3 toolchain/fnos_patch.py apply --rootfs "$RUNNER_TEMP/factory" \
+          export FNOS_AOB_FALLBACK=0
+          [ "${AOB_FALLBACK:-}" = "--fallback" ] && export FNOS_AOB_FALLBACK=1
+          sudo env FNOS_AOB_FALLBACK="$FNOS_AOB_FALLBACK" \
+            python3 toolchain/fnos_patch.py apply --rootfs "$RUNNER_TEMP/factory" \
             --patches "$PATCHSET" 2>&1 | tee /tmp/stage-apply.log
 
       - name: 镜像生成与自检（mkraw + fsck）

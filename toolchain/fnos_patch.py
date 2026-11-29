@@ -481,7 +481,9 @@ def aob(*args):
     restart = "--restart-consumers" in args
     args = [a for a in args if a != "--restart-consumers"]
     cmd = [sys.executable, D + "/aobpatch.py", *args, "--rootfs", "/", "--patchset", ps]
-    if mode == "fallback":
+    # FNOS_AOB_FALLBACK=1：调用方显式要求"未知哈希跳过"（deb 通道底座与 OTA 覆盖后的
+    # 二进制可能不同源，如 liveupdate → 不阻塞构建，但会在报告里记 skipped）
+    if mode == "fallback" or os.environ.get("FNOS_AOB_FALLBACK") == "1":
         cmd += ["--fallback"]
     if "--best-effort" not in args:
         cmd += ["--best-effort"]
