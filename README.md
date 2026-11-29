@@ -88,6 +88,48 @@ docker run -d --name fnos \
 
 单一来源：`toolchain/docs/fnos-docker-prereqs.md`。镜像 LABEL `org.fnos.docker.requires.*` 与它一致，CI 会比对。
 
+### 挂载外部硬盘（USB / 外接盘）
+
+fnOS 把外部盘当作**存储设备**管理（不是普通目录）：先让容器看到块设备，再在 fnOS 里挂载/初始化。
+
+**方式 A：`--privileged`（默认最小命令已带）**
+
+privileged 会把宿主 `/dev` 完整带进容器，USB 盘**热插拔后通常直接可见**：
+
+```bash
+# 宿主确认设备（插盘后）
+lsblk -o NAME,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINTS | grep -v loop
+sudo fdisk -l /dev/sdX            # 确认是你要的那块外接盘
+
+# 容器内查看/挂载（fnOS WebUI → 外部设备，或手动）
+sudo docker exec fnos sh -c 'ls /dev/sd* /dev/disk/by-id/ 2>/dev/null'
+sudo docker exec fnos sh -c 'mkdir -p /vol1/usb1 && mount /dev/sdX1 /vol1/usb1'
+```
+
+再在 fnOS WebUI 的「存储空间 / 外部设备」里把它挂到 `/vol1/...` 或初始化为 fnOS 卷。
+
+**方式 B：cap 白名单（compose，不用 privileged）**
+
+在 `toolchain/fnos_docker_compose.yml` 的 `devices:` 下加你的盘（**用稳定路径**）：
+
+```yaml
+    devices:
+      - /dev/disk/by-id/usb-WD_Elements_3531544B-0:0
+      # 或多个分区：
+      # - /dev/disk/by-id/usb-...-part1
+```
+
+然后 `docker compose up -d`。**`--device`/compose `devices` 是静态的**：启动后新插的盘不会自动出现，需要重启容器；要热插拔就用方式 A（privileged）。
+
+**注意事项**
+
+1. **只透传你自己的外接盘**；绝不要把宿主系统盘、别的 VM/CT 在用的盘（如 `/dev/sda`、`/dev/mapper/pve-*`、`/dev/md*`）透传进容器。
+2. 设备名会变（`/dev/sda`→`/dev/sdb`…）；优先用 `/dev/disk/by-id/...` 或 `/dev/disk/by-uuid/...`。
+3. 文件系统：ext4 / xfs / exfat / ntfs 等；NTFS/exFAT 需要内核驱动（fnOS 镜像一般自带，写盘前先在 WebUI 确认可写）。
+4. 热插拔后先 `sync` / WebUI 里安全弹出，再拔线；直接拔可能损坏文件系统。
+5. 在 fnOS WebUI 里选择「初始化」会**清空该盘**——只做你确认要格式化的新盘。
+6. LXC 场景不用 Docker：用 `lxc.mount.entry`/PVE 的 `mp` 挂载，或私有仓的 `stor-usb.sh`（USB 身份链 + 掩码 + 容器内 canonical 名）。
+
 ### 使用注意事项（必读）
 
 1. **不要覆盖 entrypoint** ✓：`entrypoint` / `command` 都由镜像自带 wrapper 接管；一旦覆盖，前置自检失效，
