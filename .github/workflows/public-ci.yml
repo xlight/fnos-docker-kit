@@ -431,7 +431,7 @@ jobs:
         if: steps.gate.outputs.patchset == 'ok' && steps.image.outcome == 'success' && steps.push.outcome == 'success'
         run: |
           set -o pipefail
-          python3 toolchain/tests/check-image-labels.py "${DOCKERHUB_REPO}:$tag"
+          python3 toolchain/tests/check-image-labels.py "${DOCKERHUB_REPO}:${TAG}"
 
       - name: 失败归类（供 open-issue 使用：阶段 + 日志尾部）
         id: classify
