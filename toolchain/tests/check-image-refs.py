@@ -13,6 +13,7 @@
 
 退出码：0 = 全部通过（或仅告警）；1 = 存在确定不存在的引用。
 """
+import os
 import re
 import sys
 import urllib.error
@@ -23,6 +24,17 @@ FILES = [
     "toolchain/README.public.md",
     "toolchain/docs/public-usage.md",
 ]
+
+# 公开树把 toolchain/README.public.md 映射成根 README.md（见 public-manifest.txt）✓
+# → 私有树/公开树两种布局都要能跑 ✓
+def _resolve(path):
+    if os.path.isfile(path):
+        return path
+    alt = {"toolchain/README.public.md": "README.md"}.get(path)
+    return alt if alt and os.path.isfile(alt) else path
+
+
+FILES = [_resolve(p) for p in FILES]
 
 # <repo>:<tag>，repo 允许命名空间前缀（字母数字、_、-、/）
 # 前面不允许是 / 或路径字符 → 排除 "-v /sys/fs/cgroup:/sys/fs/cgroup:rw" 这类挂载参数 ✓
