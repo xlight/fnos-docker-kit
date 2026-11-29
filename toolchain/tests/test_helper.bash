@@ -16,7 +16,7 @@ SHIMS="${SHIMS:-$BATS_TEST_DIRNAME/shims}"
 
 # 造一个"前提齐备"的假根：cgroup 可写、CapEff 带 CAP_SYS_ADMIN、三卷都已挂载
 setup_fake_root() {
-  FAKE_ROOT="$BATS_TEST_TMPDIR/fakeroot"
+  FAKE_ROOT="${BATS_TEST_TMPDIR:-${TMPDIR:-/tmp}}/fnos-fakeroot-$$"
   rm -rf "$FAKE_ROOT"
   mkdir -p "$FAKE_ROOT/proc/self" "$FAKE_ROOT/sys/fs/cgroup" "$FAKE_ROOT/sys/block" "$FAKE_ROOT/dev"
 

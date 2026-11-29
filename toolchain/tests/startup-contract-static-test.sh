@@ -16,6 +16,8 @@ cd "$ROOT" || exit 1
 
 WRAPPER="toolchain/assets/fnos-docker-entry"
 CI="toolchain/ci-public/public-ci.yml"
+# 公开树把 workflow 映射到 .github/workflows/；私有树仍保留 ci-public 源文件 ✓
+[ -f "$CI" ] || CI=".github/workflows/public-ci.yml"
 COMPOSE="toolchain/fnos_docker_compose.yml"
 DEPLOY="scripts/fnos_deploy_docker.sh"
 MANIFEST="toolchain/public-manifest.txt"
