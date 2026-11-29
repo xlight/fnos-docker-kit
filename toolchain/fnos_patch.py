@@ -863,9 +863,13 @@ def apply(rootfs, patches, mount_shim, enforce_version=True):
     log.append("mount shim -> %s" % dst)
     tc = os.path.join(rootfs, "usr/local/share/fnos-toolchain")
     os.makedirs(os.path.join(tc, "patches"), exist_ok=True)
-    r = subprocess.run([sys.executable, os.path.join(TOOLCHAIN_DIR, "aobpatch.py"),
-                        "apply", "--rootfs", rootfs, "--patchset", patches,
-                        "--report", os.path.join(tc, "patch-report.json")])
+    cmd = [sys.executable, os.path.join(TOOLCHAIN_DIR, "aobpatch.py"),
+           "apply", "--rootfs", rootfs, "--patchset", patches,
+           "--report", os.path.join(tc, "patch-report.json")]
+    # deb 通道：底座与 OTA 覆盖后的二进制可能不同源 → 未知哈希按 skipped 记账（见 aob()）
+    if os.environ.get("FNOS_AOB_FALLBACK") == "1":
+        cmd.append("--fallback")
+    r = subprocess.run(cmd)
     if r.returncode != 0:
         raise RuntimeError("AOB 打补丁失败（见 patch-report.json）")
     log.append("AOB patches applied: %s" % os.path.basename(patches))
