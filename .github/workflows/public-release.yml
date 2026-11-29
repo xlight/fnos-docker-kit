@@ -346,7 +346,7 @@ jobs:
           cur_latest="$(gh release view --json tagName --jq .tagName 2>/dev/null || echo '')"
           policy="$(bash toolchain/release-latest-policy.sh "$ver" "$cur_latest")"
           if [ "$policy" = "latest" ]; then latest_flag="--latest"; else latest_flag="--latest=false"; fi
-          log "Latest 策略：$policy（当前 Latest=${cur_latest:-<无>}，本次 $tag）"
+          echo "Latest 策略：$policy（当前 Latest=${cur_latest:-<无>}，本次 $tag）"
           if gh release view "$tag" >/dev/null 2>&1; then
             # 已存在（幂等重跑）：只在策略允许时重申 Latest 归属
             [ "$policy" = "latest" ] && gh release edit "$tag" --latest >/dev/null 2>&1 || true
