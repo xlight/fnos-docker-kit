@@ -38,20 +38,42 @@ bash toolchain/publish.sh --patchset 1.2.1102 --image 1.2.1102    # 发布 + 显
 fnOS 对宿主有**硬性前提**：缺了会在 systemd 初始化阶段**静默**退出（exit 255、容器秒退、`docker logs` 全空）。
 新构建的镜像自带**启动前置自检**（入口 wrapper）：缺前提时逐条点名"缺什么/怎么补"，并以 `EX_CONFIG(78)` 退出。
 
-最短可跑命令（无专属存储的"整机"用法）：
+最短可跑命令（无专属存储的“整机”用法；以下端口是 **fnOS 默认值**，按需删减）：
 
 ```bash
 docker run -d --name fnos \
   --privileged --cgroupns=host \
   -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   -p 5666:5666 \
+  -p 2222:22 \
+  -p 445:445 \
+  -p 139:139 \
+  -p 5005:5005 \
+  -p 5006:5006 \
+  -p 21:21 \
+  -p 55536-55899:55536-55899 \
+  -p 8200:8200 \
+  -p 1900:1900/udp \
   xlight/fnos-dockermode:1.2.1102-ota
 ```
 
-起来后 Web UI 在 `http://<宿主>:5666/`。
-**生产用法请用带三个卷 + 设备透传的 compose**（`toolchain/fnos_docker_compose.yml`），
-它 bake 了 `SYS_ADMIN` 白名单、`/sys/block` 掩码、`pgdata/logs/www` 三个卷；
-**不要照抄最小命令上生产**。
+起来后 Web UI 在 `http://<宿主>:5666/`；SSH 是 `ssh -p 2222 <用户>@<宿主>`（**容器内仍是 22，宿主用 2222 避免和 PVE 自带 sshd 冲突**）。
+**生产用法请用带三个卷 + 设备透传的 compose**（`toolchain/fnos_docker_compose.yml`），它 bake 了 `SYS_ADMIN` 白名单、`/sys/block` 掩码、`pgdata/logs/www` 三个卷；**不要照抄最小命令上生产**。
+
+### 默认端口（fnOS 出厂值；需在 `docker run -p` / compose `ports:` 中映射）
+
+| 服务 | 容器端口 | 协议 | 备注 |
+| --- | --- | --- | --- |
+| Web 管理 | `5666` | TCP | 主入口；HTTPS 通常 `5667`（镜像是否监听以 WebUI 设置为准） |
+| SSH / SFTP | `22` | TCP | 建议映射到宿主 `2222`（上面示例）；默认是否启用由 WebUI 的 SSH 开关决定 |
+| SMB / CIFS | `445`（兼容 `139`） | TCP | Windows/macOS 文件共享；NetBIOS 名称/数据报另需 UDP `137/138` |
+| WebDAV | `5005` / `5006` | TCP | HTTP / HTTPS；WebDAV 服务需在 fnOS WebUI 中手动开启 |
+| FTP / FTPS | `21` + `55536–55899` | TCP | 控制端口 + 被动模式数据端口范围；NAT/防火墙后要整段映射 |
+| DLNA | `8200` + `1900` | TCP + UDP | `8200` 媒体服务；`1900` 是 SSDP 发现，**只映射 8200 客户端搜不到设备** |
+| NFS（默认不启用） | `2049` | TCP/UDP | 容器镜像已 mask NFS 服务，避免多容器 nfsd 死锁；本表仅供排障参考 |
+
+> 端口映射 ≠ 服务启用：SMB/FTP/DLNA/SSH 的开关由 fnOS WebUI 控制；WebDAV 默认需手动开启。
+> FTP 是明文协议，SMB/DLNA/SSH 不建议直接暴露到公网；请限制在 LAN/VLAN 或防火墙后。
 
 ### 宿主前提（缺硬性项 → 自检点名并退出 78）
 
