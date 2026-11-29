@@ -1,6 +1,6 @@
 {
-  "revision": 30,
-  "generated": "2026-11-29T09:08:31Z",
+  "revision": 31,
+  "generated": "2026-11-29T09:25:41Z",
   "versions": {
     "1.2.1000": {
       "patchset": "fnos-1.2.1000.json",
@@ -9,7 +9,7 @@
       "total": 37,
       "status": "ready",
       "validated_at": "2026-11-08T05:57:54Z",
-      "source_commit": "7181b3159780b312004b633e4276a816a05be9b9"
+      "source_commit": "a88e4f305fdc507681165cf8b6e1251a9b021d18"
     },
     "1.2.1010": {
       "patchset": "fnos-1.2.1010.json",
@@ -18,7 +18,7 @@
       "total": 37,
       "status": "ready",
       "validated_at": "2026-11-09T05:00:14Z",
-      "source_commit": "7181b3159780b312004b633e4276a816a05be9b9"
+      "source_commit": "a88e4f305fdc507681165cf8b6e1251a9b021d18"
     },
     "1.2.1011": {
       "patchset": "fnos-1.2.1011.json",
@@ -27,7 +27,7 @@
       "total": 37,
       "status": "ready",
       "validated_at": null,
-      "source_commit": "7181b3159780b312004b633e4276a816a05be9b9"
+      "source_commit": "a88e4f305fdc507681165cf8b6e1251a9b021d18"
     },
     "1.2.1102": {
       "patchset": "fnos-1.2.1102.json",
@@ -36,7 +36,7 @@
       "total": 37,
       "status": "ready",
       "validated_at": null,
-      "source_commit": "7181b3159780b312004b633e4276a816a05be9b9"
+      "source_commit": "a88e4f305fdc507681165cf8b6e1251a9b021d18"
     }
   },
   "samples": {
@@ -111,7 +111,7 @@
         "usr/trim/www/assets/index-B4dYEu4z.js": "ed453ed71f7aee0302acdd056d32a75f05e1e5a771343975f94416e9c9480d96",
         "usr/trim/www/assets/index-D1auxRov.js": "11dbc65302d606843bde8298b95449e0ece63e37a98ab86f24ac1da9ff4f3059"
       },
-      "generated": "2026-11-29T09:01:31Z",
+      "generated": "2026-11-29T09:13:34Z",
       "asset": "v1.2.1102/fingerprints-1.2.1102.json"
     }
   },
