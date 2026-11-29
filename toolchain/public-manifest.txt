@@ -123,6 +123,7 @@ toolchain/tests/startup-e2e-test.sh
 toolchain/tests/check-image-refs.py
 toolchain/tests/check-image-labels.py
 toolchain/docs/fnos-docker-prereqs.md
+toolchain/docs/docker-image-to-lxc.md
 
 [PRESERVE]
 # 不由私有真源产出、但必须留在公开仓里的路径（同步擦树时保留）。

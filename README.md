@@ -101,3 +101,7 @@ docker run -d --name fnos \
 
 完整用法（安装 / 构建 / 部署 / 边界 / 免责声明 / 协作规则）见
 [toolchain/docs/public-usage.md](toolchain/docs/public-usage.md)。
+
+**只有 Docker 镜像、没有 ISO？** 想把 Hub 上的镜像转成 **PVE LXC 容器**，见
+[toolchain/docs/docker-image-to-lxc.md](toolchain/docs/docker-image-to-lxc.md)
+（`docker export` → `pct create` → 宿主侧配置 → 验证）。
