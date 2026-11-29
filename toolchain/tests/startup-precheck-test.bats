@@ -25,8 +25,8 @@ load test_helper
 
 setup() {
   setup_fake_root
-  PRECHECK_LOG="$BATS_TEST_TMPDIR/precheck.log"
-  STUB_SYSTEMD_LOG="$BATS_TEST_TMPDIR/systemd.log"
+  PRECHECK_LOG="$BATS_TMP/precheck.log"
+  STUB_SYSTEMD_LOG="$BATS_TMP/systemd.log"
   rm -f "$PRECHECK_LOG" "$STUB_SYSTEMD_LOG"
 }
 
@@ -171,7 +171,7 @@ setup() {
 }
 
 @test "安全写入：日志落点是符号链接时不跟随（不被劫持）" {
-  local target="$BATS_TEST_TMPDIR/hijacked"
+  local target="$BATS_TMP/hijacked"
   rm -f "$target" "$PRECHECK_LOG"
   ln -s "$target" "$PRECHECK_LOG"
 

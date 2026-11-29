@@ -167,6 +167,34 @@ def cross_check(repo, version, fp_files, tierb_file=""):
             "matched": matched, "total": total, "diff": diff}
 
 
+def drop_iso_only_sites(sites, ps_path, source):
+    """deb 通道的底座不带 www 资产（www 只在 ISO 里）→ 这些文本站按 N/A 处理。
+
+    背景（2026-11-29）：1.2.1102 的 www.verlan-via-proxy 是文本补丁，目标串只存在于
+    1.2.1102 的 www 资产；deb-head = 1.2.1010 底座 + 1.2.1102 OTA 包，www 仍是 1.2.1010
+    → 该站必然 skipped。它不是"补丁失配"，而是"该通道不承载该资产"→ 不计入 ready/partial，
+    但在证据里显式列出（na_iso_only）以便审计。
+    """
+    if source != "deb-head" or not os.path.isfile(ps_path):
+        return sites
+    try:
+        ps = json.load(open(ps_path, encoding="utf-8"))
+    except Exception:
+        return sites
+    iso_only = {p.get("id") for p in (ps.get("patches") or [])
+                if str(p.get("file", "")).startswith("usr/trim/www/")}
+    if not iso_only:
+        return sites
+    dropped = [f for f in (sites.get("failed") or []) if f.get("id") in iso_only]
+    if not dropped:
+        return sites
+    sites = dict(sites)
+    sites["failed"] = [f for f in sites["failed"] if f.get("id") not in iso_only]
+    sites["total"] = sites["total"] - len(dropped)
+    sites["na_iso_only"] = [f.get("id") for f in dropped]
+    return sites
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True, help="公开仓检出目录")
@@ -205,6 +233,7 @@ def main():
         if report is None:
             return 5
         sites = sites_of(report)
+        sites = drop_iso_only_sites(sites, ps_path, env.get("source"))
 
         fp_files = {}
         fp_path = a.fingerprints
@@ -230,8 +259,9 @@ def main():
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         with open(a.out, "w", encoding="utf-8") as f:
             json.dump(ev, f, ensure_ascii=False, indent=2)
-        log("取证完成: %s (%d/%d 站命中, 环境=%s/%s)" %
-            (a.version, sites["ready"], sites["total"], env.get("source"), env.get("strength")))
+        log("取证完成: %s (%d/%d 站命中, 环境=%s/%s%s)" %
+            (a.version, sites["ready"], sites["total"], env.get("source"), env.get("strength"),
+             (", N/A(ISO 独有)=%d" % len(sites["na_iso_only"])) if sites.get("na_iso_only") else ""))
         return 0
     finally:
         if not a.workdir:

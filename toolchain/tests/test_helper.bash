@@ -14,9 +14,14 @@
 WRAPPER="${WRAPPER:-$BATS_TEST_DIRNAME/../assets/fnos-docker-entry}"
 SHIMS="${SHIMS:-$BATS_TEST_DIRNAME/shims}"
 
+# 临时目录兜底：部分发行版的 bats（如 Ubuntu 22.04 的包）不设置 BATS_TEST_TMPDIR，
+# 直接用会得到 "/precheck.log" 这种根路径 → 非 root 必失败。统一走可写兜底。
+BATS_TMP="${BATS_TEST_TMPDIR:-${TMPDIR:-/tmp}}/fnos-bats-$$"
+mkdir -p "$BATS_TMP" 2>/dev/null || true
+
 # 造一个"前提齐备"的假根：cgroup 可写、CapEff 带 CAP_SYS_ADMIN、三卷都已挂载
 setup_fake_root() {
-  FAKE_ROOT="${BATS_TEST_TMPDIR:-${TMPDIR:-/tmp}}/fnos-fakeroot-$$"
+  FAKE_ROOT="$BATS_TMP/fnos-fakeroot"
   rm -rf "$FAKE_ROOT"
   mkdir -p "$FAKE_ROOT/proc/self" "$FAKE_ROOT/sys/fs/cgroup" "$FAKE_ROOT/sys/block" "$FAKE_ROOT/dev"
 
@@ -64,8 +69,8 @@ run_wrapper() {
     FNOS_DOCKER_FAKE_ROOT="$FAKE_ROOT" \
     FNOS_DOCKER_SYSTEMD="$SHIMS/fake-systemd" \
     FNOS_DOCKER_INOTIFY_CHECK="$SHIMS/fake-inotify-check" \
-    FNOS_DOCKER_PRECHECK_LOG="${PRECHECK_LOG:-$BATS_TEST_TMPDIR/precheck.log}" \
-    STUB_SYSTEMD_LOG="${STUB_SYSTEMD_LOG:-$BATS_TEST_TMPDIR/systemd.log}" \
+    FNOS_DOCKER_PRECHECK_LOG="${PRECHECK_LOG:-$BATS_TMP/precheck.log}" \
+    STUB_SYSTEMD_LOG="${STUB_SYSTEMD_LOG:-$BATS_TMP/systemd.log}" \
     STUB_INOTIFY_RC="${STUB_INOTIFY_RC:-0}" \
     "$WRAPPER" "$@" 2>&1
   )
