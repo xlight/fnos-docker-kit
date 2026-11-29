@@ -98,15 +98,22 @@ def _fsck(image, fstype):
 
 
 def _patch_check(mnt, patchset):
-    p = subprocess.run([sys.executable,
-                        os.path.join(os.path.dirname(os.path.abspath(__file__)), "aobpatch.py"),
-                        "check", "--rootfs", mnt, "--patchset", patchset],
-                       capture_output=True, text=True)
+    # FNOS_AOB_FALLBACK=1（deb 通道）：未知哈希按 skipped 记账，不计为"未落地" ✓
+    fb = os.environ.get("FNOS_AOB_FALLBACK") == "1"
+    cmd = [sys.executable,
+           os.path.join(os.path.dirname(os.path.abspath(__file__)), "aobpatch.py"),
+           "check", "--rootfs", mnt, "--patchset", patchset]
+    if fb:
+        cmd.append("--fallback")
+    p = subprocess.run(cmd, capture_output=True, text=True)
     try:
         rp = json.loads(p.stdout)
+        ok_states = ("already", "ready", "skipped") if fb else ("already", "ready")
         return {"ok": rp.get("ok"), "total": len(rp.get("patches", [])),
+                "skipped": [q["id"] for q in rp.get("patches", [])
+                            if q.get("status") == "skipped"],
                 "not_in_place": [q["id"] for q in rp.get("patches", [])
-                                 if q.get("status") not in ("already", "ready")]}
+                                 if q.get("status") not in ok_states]}
     except Exception:
         return {"ok": False, "detail": p.stdout[-300:] + p.stderr[-300:]}
 

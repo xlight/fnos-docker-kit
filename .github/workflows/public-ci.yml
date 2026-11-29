@@ -353,8 +353,11 @@ jobs:
         if: steps.gate.outputs.patchset == 'ok' && steps.apply.outcome == 'success'
         run: |
           set -o pipefail
+          export FNOS_AOB_FALLBACK=0
+          [ "${AOB_FALLBACK:-}" = "--fallback" ] && export FNOS_AOB_FALLBACK=1
           sudo python3 toolchain/fnos_image.py mkraw "$RUNNER_TEMP/factory" "$RUNNER_TEMP/image.raw" 12 --fs=ext4 2>&1 | tee /tmp/stage-image.log
-          sudo python3 toolchain/fnos_image.py check "$RUNNER_TEMP/image.raw" \
+          sudo env FNOS_AOB_FALLBACK="$FNOS_AOB_FALLBACK" \
+            python3 toolchain/fnos_image.py check "$RUNNER_TEMP/image.raw" \
             --patchset="$PATCHSET" 2>&1 | tee -a /tmp/stage-image.log
 
       - name: 校验 nfs-server mask 在位（宿主内核态防护，单元名与 fnos_patch.py MASK_UNITS 保持一致）
