@@ -490,14 +490,19 @@ def process_text_patch(rootfs, p):
     rec["files"] = []
     allok = True
     any_applied = False
+    matched = 0
+    stale = 0
     for path in files:
         fr = {"file": os.path.relpath(path, rootfs)}
         data = bytearray(open(path, "rb").read())
         fr["input_sha256"] = hashlib.sha256(data).hexdigest()
         n_find = data.count(find)
         if n_find == 0:
-            fr["status"] = "already" if data.count(to) else "not-found"
-            allok = allok and fr["status"] == "already"
+            if data.count(to):
+                fr["status"] = "already"; matched += 1
+            else:
+                # hashed www 资产在 OTA 覆盖后可能多版本共存：旧文件没有目标串是正常的
+                fr["status"] = "not-found"; stale += 1
         elif n_find != p.get("expect", 1):
             fr["status"] = "expect-mismatch(%d!=%d)" % (n_find, p.get("expect", 1))
             allok = False
@@ -510,11 +515,15 @@ def process_text_patch(rootfs, p):
                 fr["output_sha256"] = hashlib.sha256(data).hexdigest()
                 fr["status"] = "applied"
                 any_applied = True
+                matched += 1
                 if p.get("mirror"):
                     m = _mirror_zip(rootfs, p["mirror"], path)
                     fr["mirror"] = m
                     allok = allok and m.get("ok", False)
         rec["files"].append(fr)
+    allok = allok and matched > 0   # 所有文件都 not-found 才是真的失配
+    if stale and allok:
+        rec["ignored_stale_files"] = stale
     rec["status"] = "failed" if not allok else ("applied" if any_applied else "already")
     return rec, allok
 
@@ -527,19 +536,26 @@ def process_text_patch_check(rootfs, p):
         rec["status"] = "missing-file"; return rec, False
     rec["files"] = []
     allok = True
+    matched = 0
+    stale = 0
     for path in files:
         fr = {"file": os.path.relpath(path, rootfs)}
         data = open(path, "rb").read()
         fr["input_sha256"] = hashlib.sha256(data).hexdigest()
         n_find = data.count(find)
         if n_find == 0:
-            fr["status"] = "already" if data.count(to) else "not-found"
-            allok = allok and fr["status"] == "already"
+            if data.count(to):
+                fr["status"] = "already"; matched += 1
+            else:
+                fr["status"] = "not-found"; stale += 1
         elif n_find != p.get("expect", 1):
             fr["status"] = "expect-mismatch(%d!=%d)" % (n_find, p.get("expect", 1)); allok = False
         else:
-            fr["status"] = "ready"
+            fr["status"] = "ready"; matched += 1
         rec["files"].append(fr)
+    allok = allok and matched > 0
+    if stale and allok:
+        rec["ignored_stale_files"] = stale
     rec["status"] = "ready" if allok else "failed"
     return rec, allok
 
