@@ -1,0 +1,5 @@
+#!/bin/sh
+# 假 systemd：被 wrapper exec 时记录参数，便于断言"确实把控制权交给 systemd"
+: "${STUB_SYSTEMD_LOG:=/tmp/fake-systemd.log}"
+printf '%s\n' "$*" >> "$STUB_SYSTEMD_LOG"
+exit 0

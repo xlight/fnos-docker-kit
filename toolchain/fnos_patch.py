@@ -112,6 +112,57 @@ TRASH_DROPIN_BODY = (
     "Environment=LD_PRELOAD=/usr/local/lib/libfnos-trashshim.so\n"
 )
 
+# ---- POSIX ACL 垫片（原生内核下让 fnOS 的 setAcl2 能落地）----
+# 背景（2026-11-24 实测，fnOS 1.2.1102）：fnOS 的定制内核会拦截 POSIX ACL 的 xattr 写
+#   → 非属主也能改 ACL；原生内核只认 ext4 规则 → 属主/CAP_FOWNER 才能改 → EPERM
+#   → fnOS 映射成 errno 65281「无权限操作」→ WebUI「创建团队文件夹」失败。
+# 垫片做法：加载时（还是 root）fork 一个常驻 root helper，被降权的 filemanager 请它代做
+#   chown/POSIX-ACL 写/chmod（只限 /volN/@team/ ✓）。详见 fnos/47-fnos-kernel-magic-channels.md。
+ACL_SHIM_SO = "usr/local/lib/fnos-acl-shim.so"
+ACL_SHIM_ASSET = os.path.join(TOOLCHAIN_DIR, "assets", "fnos-acl-shim.so")
+ACL_SHIM_DROPIN = "etc/systemd/system/trim_main.service.d/zz-acl-shim.conf"
+ACL_SHIM_DROPIN_BODY = (
+    "# 由 fnos_patch.py 烘焙：POSIX ACL 垫片（原生内核下补上 fnOS 定制内核的 ACL 拦截语义）\n"
+    "# 名字带 zz- 前缀：systemd 按**字母序**应用 drop-in ✓ → 必须排在 trashshim.conf 之后 ✓\n"
+    "#   （同名 Environment= 后者胜 ✓ → 否则 trashshim 的 LD_PRELOAD 会覆盖掉本项 ✓）\n"
+    "[Service]\n"
+    "Environment=LD_PRELOAD=/usr/local/lib/fnos-acl-shim.so:/usr/local/lib/libfnos-trashshim.so\n"
+    "Environment=FNOS_ACL_SHIM_LOG=/var/log/fnos-acl-shim.log\n"
+)
+
+# ---- 挂载点魔法位垫片（faccessat flags/mode 的 0x100 = "是挂载点则 EXDEV"）----
+# 背景（2026-11-29 实测，fnOS 1.2.1102 / 原生内核 7.0.14）：fnOS 把"路径是不是挂载点"
+#   做进定制内核：faccessat(AT_FDCWD, path, F_OK, 0x100) → 挂载点返回 EXDEV。
+#   原生内核把 0x100 当 AT_SYMLINK_NOFOLLOW → 永远 0 ✗ →
+#   · libnfile.so is_mountpoint() 恒 false → appcgi.fileversion.policy.set errno 4096
+#     「/vol1 not a valid mount point!」（文件版本整块不可用）
+#   · libnfile.so / filemanager.hdl util::build_unused_filename() 恒判"名字可用" → 覆盖风险
+#   垫片只在 mode/flags 带 0x100 时接管，其余原样透传。详见 fnos/47-fnos-kernel-magic-channels.md。
+MOUNTPOINT_SHIM_SO = "usr/local/lib/fnos-mountpoint-shim.so"
+MOUNTPOINT_SHIM_ASSET = os.path.join(TOOLCHAIN_DIR, "assets", "fnos-mountpoint-shim.so")
+MOUNTPOINT_DROPIN_FV = "etc/systemd/system/file-version.service.d/zz-mountpoint-shim.conf"
+MOUNTPOINT_DROPIN_FV_BODY = (
+    "# 由 fnos_patch.py 烘焙：faccessat 挂载点魔法位垫片（file-version 靠它识别卷 ✓）\n"
+    "[Service]\n"
+    "Environment=LD_PRELOAD=/usr/local/lib/fnos-mountpoint-shim.so\n"
+)
+MOUNTPOINT_DROPIN_TRIM = "etc/systemd/system/trim_main.service.d/zzz-mountpoint-shim.conf"
+MOUNTPOINT_DROPIN_TRIM_BODY = (
+    "# 由 fnos_patch.py 烘焙：挂载点魔法位垫片（filemanager 的 build_unused_filename 需要 ✓）\n"
+    "# 名字带 zzz- 前缀 → 排在 zz-acl-shim.conf 之后 ✓ → 必须列**全部** LD_PRELOAD ✓\n"
+    "[Service]\n"
+    "Environment=LD_PRELOAD=/usr/local/lib/fnos-acl-shim.so:/usr/local/lib/libfnos-trashshim.so:/usr/local/lib/fnos-mountpoint-shim.so\n"
+)
+
+# ---- Docker 启动前置自检（入口 wrapper + inotify 探测 helper）----
+# 背景：fnOS 是"systemd 作 PID 1 的整机镜像"，裸 docker run 缺宿主前提时 systemd
+# 会在初始化阶段**静默**退出（exit 255、零输出）。wrapper 把失败变成人话。
+# 详见 openspec change fnos-docker-startup-contract（design D1–D10）。
+DOCKER_ENTRY = "usr/local/sbin/fnos-docker-entry"
+DOCKER_ENTRY_ASSET = os.path.join(TOOLCHAIN_DIR, "assets", "fnos-docker-entry")
+INOTIFY_CHECK = "usr/local/sbin/fnos-inotify-check"
+INOTIFY_CHECK_ASSET = os.path.join(TOOLCHAIN_DIR, "assets", "fnos-inotify-check")
+
 # ---- 构建所需文件集合（design D11：公开清单与 CI 的机器契约）----
 # apply()（= pipeline 的 stage_patch）会读取/拷贝的全部源文件。公开仓必须包含
 # 这些文件，缺一个就要等到 CI 里才炸。路径一律是**公开树相对路径**
@@ -120,6 +171,10 @@ REPO_ROOT = os.path.dirname(TOOLCHAIN_DIR)
 BUILD_INPUTS = (
     ("toolchain/aobpatch.py", lambda: os.path.join(TOOLCHAIN_DIR, "aobpatch.py")),
     ("toolchain/assets/libfnos-trashshim.so", lambda: TRASH_ASSET),
+    ("toolchain/assets/fnos-acl-shim.so", lambda: ACL_SHIM_ASSET),
+    ("toolchain/assets/fnos-mountpoint-shim.so", lambda: MOUNTPOINT_SHIM_ASSET),
+    ("toolchain/assets/fnos-docker-entry", lambda: DOCKER_ENTRY_ASSET),
+    ("toolchain/assets/fnos-inotify-check", lambda: INOTIFY_CHECK_ASSET),
     ("toolchain/fnos-lib-consumers", lambda: os.path.join(TOOLCHAIN_DIR, "fnos-lib-consumers")),
     ("toolchain/fnos-lib-consumers-check", lambda: os.path.join(TOOLCHAIN_DIR, "fnos-lib-consumers-check")),
     ("toolchain/fnos-patch-repair", lambda: os.path.join(TOOLCHAIN_DIR, "fnos-patch-repair")),
@@ -135,6 +190,10 @@ BUILD_INPUTS = (
 COPY_SOURCE_RESOLVERS = {
     "mount_shim": "scripts/stor-mount-shim.sh",
     "TRASH_ASSET": "toolchain/assets/libfnos-trashshim.so",
+    "ACL_SHIM_ASSET": "toolchain/assets/fnos-acl-shim.so",
+    "MOUNTPOINT_SHIM_ASSET": "toolchain/assets/fnos-mountpoint-shim.so",
+    "DOCKER_ENTRY_ASSET": "toolchain/assets/fnos-docker-entry",
+    "INOTIFY_CHECK_ASSET": "toolchain/assets/fnos-inotify-check",
     "patch_status_src": "toolchain/fnos-patch-status",
     "patches": "@patchset",  # 动态：随 --patches/版本变化
     'os.path.join(TOOLCHAIN_DIR, "aobpatch.py")': "toolchain/aobpatch.py",
@@ -829,6 +888,41 @@ def apply(rootfs, patches, mount_shim, enforce_version=True):
     shutil.copy2(TRASH_ASSET, so_dst); os.chmod(so_dst, 0o755)
     write_file(os.path.join(rootfs, TRASH_DROPIN), TRASH_DROPIN_BODY)
     log.append("trash wrapper baked: %s + %s" % (TRASH_SO, TRASH_DROPIN))
+    # POSIX ACL 垫片：原生内核下补上 fnOS 定制内核的 ACL 拦截语义（setAcl2 才能落地 ✓）
+    if not os.path.exists(ACL_SHIM_ASSET):
+        raise RuntimeError("缺少 POSIX ACL 垫片资产：%s" % ACL_SHIM_ASSET)
+    acl_so_dst = os.path.join(rootfs, ACL_SHIM_SO)
+    os.makedirs(os.path.dirname(acl_so_dst), exist_ok=True)
+    shutil.copy2(ACL_SHIM_ASSET, acl_so_dst); os.chmod(acl_so_dst, 0o755)
+    write_file(os.path.join(rootfs, ACL_SHIM_DROPIN), ACL_SHIM_DROPIN_BODY)
+    log.append("acl shim baked: %s + %s" % (ACL_SHIM_SO, ACL_SHIM_DROPIN))
+    # 挂载点魔法位垫片：file-version（识别卷）+ trim_main（filemanager 的重名探测）
+    if not os.path.exists(MOUNTPOINT_SHIM_ASSET):
+        raise RuntimeError("缺少挂载点垫片资产：%s" % MOUNTPOINT_SHIM_ASSET)
+    mp_so_dst = os.path.join(rootfs, MOUNTPOINT_SHIM_SO)
+    os.makedirs(os.path.dirname(mp_so_dst), exist_ok=True)
+    shutil.copy2(MOUNTPOINT_SHIM_ASSET, mp_so_dst); os.chmod(mp_so_dst, 0o755)
+    write_file(os.path.join(rootfs, MOUNTPOINT_DROPIN_FV), MOUNTPOINT_DROPIN_FV_BODY)
+    write_file(os.path.join(rootfs, MOUNTPOINT_DROPIN_TRIM), MOUNTPOINT_DROPIN_TRIM_BODY)
+    log.append("mountpoint shim baked: %s + %s + %s"
+               % (MOUNTPOINT_SHIM_SO, MOUNTPOINT_DROPIN_FV, MOUNTPOINT_DROPIN_TRIM))
+    # Docker 启动前置自检：入口 wrapper（/usr/local/sbin/fnos-docker-entry）
+    # + inotify 额度探测 helper（/usr/local/sbin/fnos-inotify-check）
+    # 缺任一资产 → 直接失败（漏登记/漏拷贝必须在构建期暴露，不能等到线上静默 255）
+    # 注意：copy2 的源必须写成**静态可解析的表达式**（self-check 靠它核对契约表）。
+    if not os.path.exists(DOCKER_ENTRY_ASSET):
+        raise RuntimeError("缺少 Docker 启动自检资产：%s" % DOCKER_ENTRY_ASSET)
+    entry_dst = os.path.join(rootfs, DOCKER_ENTRY)
+    os.makedirs(os.path.dirname(entry_dst), exist_ok=True)
+    shutil.copy2(DOCKER_ENTRY_ASSET, entry_dst); os.chmod(entry_dst, 0o755)
+    log.append("docker entry wrapper baked: %s" % DOCKER_ENTRY)
+
+    if not os.path.exists(INOTIFY_CHECK_ASSET):
+        raise RuntimeError("缺少 inotify 探测 helper 资产：%s" % INOTIFY_CHECK_ASSET)
+    inotify_dst = os.path.join(rootfs, INOTIFY_CHECK)
+    os.makedirs(os.path.dirname(inotify_dst), exist_ok=True)
+    shutil.copy2(INOTIFY_CHECK_ASSET, inotify_dst); os.chmod(inotify_dst, 0o755)
+    log.append("inotify check helper baked: %s" % INOTIFY_CHECK)
     # ---- zpool shim + pg fix（容器环境适配：消除 syslog 噪音）----
     # 背景（见 fnos/29-zpool-pg-syslog-noise-fix.md）：fnOS 在容器内调用 zpool status
     # 检测 ZFS 池，但容器无 /dev/zfs → 每 ~5 秒报错；pg_receivewal 因目录缺失 +
@@ -1057,6 +1151,11 @@ def status(rootfs):
         "nic fuse unit enabled": os.path.lexists(os.path.join(rootfs, "etc/systemd/system/sysinit.target.wants/fnos-nic-fuse.service")),
         "trash wrapper so": os.path.exists(os.path.join(rootfs, TRASH_SO)),
         "trash wrapper dropin": os.path.exists(os.path.join(rootfs, TRASH_DROPIN)),
+        "acl shim so": os.path.exists(os.path.join(rootfs, ACL_SHIM_SO)),
+        "acl shim dropin": os.path.exists(os.path.join(rootfs, ACL_SHIM_DROPIN)),
+        "mountpoint shim so": os.path.exists(os.path.join(rootfs, MOUNTPOINT_SHIM_SO)),
+        "mountpoint shim dropin (file-version)": os.path.exists(os.path.join(rootfs, MOUNTPOINT_DROPIN_FV)),
+        "mountpoint shim dropin (trim_main)": os.path.exists(os.path.join(rootfs, MOUNTPOINT_DROPIN_TRIM)),
         "disk-io opt-in unit baked": os.path.exists(os.path.join(rootfs, "etc/systemd/system/fnos-disk-io-monitor.service")),
         # 注意：status 的契约是"全 true = 健康"（stage_patch 用 all(values()) 判幂等），
         # 故这里表达"默认未启用"这个**健康态**，而不是"是否启用"（后者健康时为 False 会误判失败）。

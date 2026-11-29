@@ -1,0 +1,4 @@
+#!/bin/sh
+# 假 inotify 探测 helper：按 $STUB_INOTIFY_RC 返回退出码
+#   0 = 可用 / 24 = EMFILE / 28 = ENOSPC（额度耗尽）/ 其它 = 无法判定
+exit "${STUB_INOTIFY_RC:-0}"

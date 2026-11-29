@@ -106,6 +106,23 @@ toolchain/docs/public-usage.md
 # 自动重锚（fnos-patchset-auto-reanchor）
 toolchain/fnos-patch-reanchor
 toolchain/tests/patch-reanchor-test.py
+# Docker 启动前置自检（fnos-docker-startup-contract）：
+#   assets/  → fnos_patch.py 烘焙进镜像（入口 wrapper + inotify 探测 helper）
+#   tests/   → bats 回归（假根 + shim，不需 privileged）
+toolchain/assets/fnos-docker-entry
+toolchain/assets/fnos-inotify-check
+toolchain/assets/fnos-acl-shim.so
+toolchain/assets/fnos-mountpoint-shim.so
+toolchain/tests/startup-precheck-test.bats
+toolchain/tests/test_helper.bash
+toolchain/tests/shims/fake-systemd
+toolchain/tests/shims/fake-inotify-check
+toolchain/tests/run.sh
+toolchain/tests/startup-contract-static-test.sh
+toolchain/tests/startup-e2e-test.sh
+toolchain/tests/check-image-refs.py
+toolchain/tests/check-image-labels.py
+toolchain/docs/fnos-docker-prereqs.md
 
 [PRESERVE]
 # 不由私有真源产出、但必须留在公开仓里的路径（同步擦树时保留）。

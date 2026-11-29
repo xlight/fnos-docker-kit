@@ -38,6 +38,14 @@ on:
         required: false
         default: false
         type: boolean
+      entrypoint_mode:
+        description: "入口模式：wrapper（默认，带启动前置自检）/ systemd（过渡：仍直接 systemd，可回滚验证）"
+        required: false
+        default: "wrapper"
+        type: choice
+        options:
+          - wrapper
+          - systemd
 
 env:
   DOCKERHUB_REPO: "xlight/fnos-dockermode"
@@ -72,6 +80,24 @@ jobs:
           done < /tmp/req-files.txt
           [ "$missing" = 0 ] || { echo "公开树缺构建依赖，中止"; exit 1; }
           echo "构建依赖集合齐全"
+
+      - name: 跑公开测试（统一入口 tests/run.sh：bats 回归 + 静态断言）
+        id: public-tests
+        run: |
+          set -o pipefail
+          # bats-core（社区标准：TAP + bats-assert；shell 测试不手写断言框架）
+          if ! command -v bats >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq bats
+          fi
+          bats --version
+          bash toolchain/tests/run.sh
+
+      - name: 校验公开内容里的镜像引用在 Hub 上真实存在（404 才失败；网络抖动只告警）
+        id: image-refs
+        run: |
+          set -o pipefail
+          python3 toolchain/tests/check-image-refs.py
 
       - name: 安装构建依赖（对齐 toolchain/deps.sh 最小集）
         id: install
@@ -347,13 +373,41 @@ jobs:
           [ -s "$RUNNER_TEMP/factory/etc/machine-id" ] || \
             python3 -c "import uuid; print(uuid.uuid4().hex)" | sudo tee "$RUNNER_TEMP/factory/etc/machine-id" >/dev/null
           sudo mkdir -p "$RUNNER_TEMP/factory/run/systemd/system"
+          # ---- 入口（design D1/D9；过渡开关 entrypoint_mode）----
+          # 默认：ENTRYPOINT 走 wrapper（启动前置自检 → 缺前提给"人话"而不是静默 255）。
+          # wrapper 自身缺失/不可执行时必须能退回直接 systemd（绝不能因自检机制把启动搞挂）
+          #   → 用 sh -c 包一层：**先判 -x 再 exec** ✓
+          #     （注意：POSIX 规定 exec 失败时非交互 shell 会直接退出 → 不能写成
+          #       `exec wrapper || fallback`，那样 fallback 分支永远不执行 ✗ —— 实测踩过 ✓）
+          #     exec 成功即替换进程（wrapper 的退出码原样传出 ✓，systemd 仍是 PID 1 ✓）。
+          # 过渡（entrypoint_mode=systemd）：ENTRYPOINT 仍是 systemd（design Migration 第一步，可回滚）✓
+          if [ "${{ inputs.entrypoint_mode }}" = "systemd" ]; then
+            entrypoint='["/lib/systemd/systemd"]'
+            echo "过渡模式：ENTRYPOINT 仍为 systemd（不启用启动前置自检）"
+          else
+            entrypoint='["/bin/sh","-c","if [ -x /usr/local/sbin/fnos-docker-entry ]; then exec /usr/local/sbin/fnos-docker-entry \"$@\"; fi; echo \"[fnos-docker-entry] wrapper 不可用（缺失或不可执行），回退直接启动 systemd\" >&2; exec /lib/systemd/systemd \"$@\"","fnos-docker-entry"]'
+            echo "入口模式：wrapper（含启动前置自检；缺失/不可执行时回退 systemd）"
+          fi
+          # 宿主前提写进镜像元数据（docker import 只能加 LABEL；键名 org.fnos.docker.requires.*）
+          # 清单的单一来源：toolchain/docs/fnos-docker-prereqs.md（CI 会比对镜像 LABEL 与清单）
+          requires_labels=(
+            "org.fnos.docker.requires.cgroup=writable"
+            "org.fnos.docker.requires.capabilities=SYS_ADMIN"
+            "org.fnos.docker.requires.inotify=instance"
+            "org.fnos.docker.requires.devices=block-passthrough"
+            "org.fnos.docker.requires.sysblock=masked"
+            "org.fnos.docker.requires.volumes=pgdata,logs,www"
+          )
+          label_args=()
+          for l in "${requires_labels[@]}"; do label_args+=(--change "LABEL $l"); done
           # 镜像携带可机读的补丁集标注（版本 + sha256），消费者可确认"带的是哪个补丁集"
           sudo tar -C "$RUNNER_TEMP/factory" -c --exclude=proc --exclude=sys --exclude=dev . | docker import \
-            --change 'ENTRYPOINT ["/lib/systemd/systemd"]' \
+            --change "ENTRYPOINT $entrypoint" \
             --change 'ENV container=docker' \
             --change 'CMD ["log-level=info"]' \
             --change "LABEL fnos.patchset.version=${ver}" \
             --change "LABEL fnos.patchset.sha256=${ps_sha}" \
+            "${label_args[@]}" \
             - "${DOCKERHUB_REPO}:$tag"
           docker push "${DOCKERHUB_REPO}:$tag"
           if [ "${{ inputs.promote_latest }}" = "true" ] && [ "$CHANNEL" = "iso" ]; then
@@ -362,6 +416,13 @@ jobs:
           else
             echo "不推进 latest（仅 iso 通道 + 显式 promote_latest 才推进）"
           fi
+
+      - name: 校验镜像 LABEL 里的宿主前提与前提清单一致
+        id: image-labels
+        if: steps.gate.outputs.patchset == 'ok' && steps.image.outcome == 'success' && steps.push.outcome == 'success'
+        run: |
+          set -o pipefail
+          python3 toolchain/tests/check-image-labels.py "${DOCKERHUB_REPO}:$tag"
 
       - name: 失败归类（供 open-issue 使用：阶段 + 日志尾部）
         id: classify

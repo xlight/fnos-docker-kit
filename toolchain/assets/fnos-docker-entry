@@ -1,0 +1,364 @@
+#!/bin/sh
+# fnos-docker-entry —— fnOS 容器启动前置自检 + 入口 wrapper
+#
+# 存在的原因：fnOS 镜像是"systemd 作 PID 1 的整机镜像"，它对宿主有硬性前提
+# （可写 cgroup / CAP_SYS_ADMIN / 可创建 inotify 实例）。裸 `docker run` 缺这些前提时，
+# systemd 会在初始化阶段**静默**退出（exit 255、容器秒退、docker logs 为空）。
+# 本 wrapper 把"失败"变成人话：逐条点名缺哪一项、怎么补，并给可区分的退出码。
+#
+# 契约（见 openspec change fnos-docker-startup-contract）：
+#   * 硬性前提缺失 → 逐条报错 + 退出 EX_CONFIG(78)（sysexits 标准码）
+#   * 软性前提缺失 → 警告后继续
+#   * 输出双通道：stdout/stderr + /var/log/fnos-startup-precheck.log
+#     （同目录 mktemp → 写自己拥有的普通文件 → mv -f 就位；rename 不跟随符号链接）
+#   * 逃生开关：FNOS_DOCKER_SKIP_PRECHECK=1 → 跳过自检并留下痕迹
+#   * 自检自身异常 → fallback 直接 exec systemd（绝不因自检机制挡住启动）
+#   * 用户覆盖 CMD（传入非 systemd 参数）→ 直接执行用户命令，不强制拉起 systemd
+#   * 自检耗时预算 < 1s
+#
+# 性能注记（实测于本机 fnOS 镜像）：该镜像里一次 fork+exec 约 120ms
+# （宿主 PVE 内核 mitigations 开销），因此本脚本刻意**不 fork**：
+#   * CapEff / 挂载点 / /sys/block 掩码 / 设备枚举 → 纯 shell 读 /proc + glob
+#   * cgroup 可写 → mkdir + rmdir（唯一命名，探测后必清理）
+#   * inotify → python3 -S（-S 跳过 site-packages，否则本镜像 python3 启动要 ~22s）
+#   * 落盘 → mktemp + mv（只写一次）
+#
+# 用法: fnos-docker-entry [systemd 参数 | 用户命令...]
+# 测试钩子（可选，非公开契约）:
+#   FNOS_DOCKER_PRECHECK_LOG=<路径>  改落盘位置（默认 /var/log/fnos-startup-precheck.log）
+#   FNOS_DOCKER_SYSTEMD=<路径>        改 systemd 路径（默认 /lib/systemd/systemd）
+#   FNOS_DOCKER_INOTIFY_CHECK=<路径>  改 inotify 探测 helper 路径（默认 /usr/local/sbin/fnos-inotify-check）
+#   FNOS_DOCKER_FAKE_ROOT=<目录>      把 /proc/self/status、/proc/mounts、/sys/fs/cgroup、
+#                                    /sys/block、/dev 的来源换到该目录下（给 bats 做确定性用例）
+set -u
+
+SYSTEMD="${FNOS_DOCKER_SYSTEMD:-/lib/systemd/systemd}"
+LOG="${FNOS_DOCKER_PRECHECK_LOG:-/var/log/fnos-startup-precheck.log}"
+EX_CONFIG=78
+
+case "$LOG" in
+  */*) LOGDIR="${LOG%/*}"; [ -n "$LOGDIR" ] || LOGDIR=/ ;;
+  *)   LOGDIR=. ;;
+esac
+
+MISSING=""
+WARNINGS=""
+REPORT=""
+FINALIZED=0
+
+# ---- 探测来源（默认真实路径；FNOS_DOCKER_FAKE_ROOT 供 bats 做确定性用例） ----
+ROOT="${FNOS_DOCKER_FAKE_ROOT:-}"
+if [ -n "$ROOT" ]; then
+  STATUS_FILE="$ROOT/proc/self/status"
+  MOUNTS_FILE="$ROOT/proc/mounts"
+  UPTIME_FILE="$ROOT/proc/uptime"
+  CGROUP_DIR="$ROOT/sys/fs/cgroup"
+  DEV_DIR="$ROOT/dev"
+else
+  STATUS_FILE=/proc/self/status
+  MOUNTS_FILE=/proc/mounts
+  UPTIME_FILE=/proc/uptime
+  CGROUP_DIR=/sys/fs/cgroup
+  DEV_DIR=/dev
+fi
+
+say()  { printf '%s\n' "$*"; }
+sayw() { printf '%s\n' "$*" >&2; }
+
+# 记录一行：stdout 立即可见 + 累积到 REPORT（最后一次性落盘）
+emit() {
+  REPORT="$REPORT$1
+"
+  say "$1"
+}
+
+hard_missing() { MISSING="$MISSING$1
+"; }
+soft_missing() { WARNINGS="$WARNINGS$1
+"; }
+
+# ---- 时间基准：读 /proc/uptime（厘秒精度，零 fork；容器与宿主同一内核时钟） ----
+# 注意：/proc/uptime 的小数部分可能形如 "08" —— shell 算术会把它当**八进制** → "Illegal number: 08"
+#       → 这里显式去掉前导零（"08"→"8"，值不变 ✓；不用 10# 进制前缀，那在 POSIX sh 里未定义 ✓）。
+NOW_MS=0
+now_ms() {
+  NOW_MS=0
+  read -r up _rest < "$UPTIME_FILE" 2>/dev/null || return 0
+  case "$up" in
+    *.*) s="${up%%.*}"; f="${up#*.}" ;;
+    *)   s="$up"; f=0 ;;
+  esac
+  f="${f%%[!0-9]*}"
+  [ -n "$f" ] || f=0
+  s="${s:-0}"
+  while [ "${s#0}" != "$s" ] && [ ${#s} -gt 1 ]; do s="${s#0}"; done
+  while [ "${f#0}" != "$f" ] && [ ${#f} -gt 1 ]; do f="${f#0}"; done
+  NOW_MS=$(( s * 1000 + f * 10 ))
+  return 0
+}
+
+# ---- 挂载点判定（纯 shell 解析 /proc/mounts） ----
+mounted() {
+  while read -r _src mnt _rest; do
+    [ "$mnt" = "$1" ] && return 0
+  done < "$MOUNTS_FILE"
+  return 1
+}
+
+# ---- 硬性 1：cgroup 树可写（试建探测目录，立刻清理） ----
+check_cgroup() {
+  cg=$CGROUP_DIR
+  if [ ! -d "$cg" ]; then
+    hard_missing "/sys/fs/cgroup 不存在：宿主未把 cgroup 控制器挂进容器（加 -v /sys/fs/cgroup:/sys/fs/cgroup:rw --cgroupns=host）"
+    return
+  fi
+  probe="$cg/.fnos-precheck-$$"
+  if mkdir "$probe" 2>/dev/null; then
+    rmdir "$probe" 2>/dev/null
+    return
+  fi
+  hard_missing "/sys/fs/cgroup 只读或不可写：systemd 无法管理 cgroup 会直接退出（加 -v /sys/fs/cgroup:/sys/fs/cgroup:rw --cgroupns=host）"
+}
+
+# ---- 硬性 2：CAP_SYS_ADMIN（读 /proc/self/status 的 CapEff 位，bit 21 = 0x200000） ----
+check_caps() {
+  eff=""
+  while read -r k v _rest; do
+    if [ "$k" = "CapEff:" ]; then
+      eff="$v"
+      break
+    fi
+  done < "$STATUS_FILE"
+  if [ -z "$eff" ]; then
+    soft_missing "读不到 /proc/self/status 的 CapEff，无法确认 CAP_SYS_ADMIN"
+    return
+  fi
+  case "$eff" in
+    *[!0-9a-fA-F]*)
+      soft_missing "CapEff 格式异常（$eff），无法确认 CAP_SYS_ADMIN"
+      return
+      ;;
+  esac
+  if [ $(( 0x$eff & 0x200000 )) -ne 0 ]; then
+    return
+  fi
+  hard_missing "缺 CAP_SYS_ADMIN：systemd 无法挂载/建节点会直接退出（加 --cap-add SYS_ADMIN 或 --privileged）"
+}
+
+# ---- 硬性 3：可创建 inotify 实例（宿主 inotify 额度耗尽时 systemd 初始化即退 255） ----
+# 判定手段自身失败（helper 缺失且无 python3 / 探测返回未知错误）→ 视为"未通过"并提示跳过自检
+check_inotify() {
+  probe=""
+  if [ -n "${FNOS_DOCKER_INOTIFY_CHECK:-}" ] && [ -x "${FNOS_DOCKER_INOTIFY_CHECK}" ]; then
+    probe="${FNOS_DOCKER_INOTIFY_CHECK}"
+  elif [ -x /usr/local/sbin/fnos-inotify-check ]; then
+    probe=/usr/local/sbin/fnos-inotify-check
+  else
+    probe=$(command -v fnos-inotify-check 2>/dev/null || true)
+  fi
+
+  if [ -n "$probe" ]; then
+    # helper 退出码：0=可用 / 24(EMFILE)/28(ENOSPC)=额度耗尽 / 其它=无法判定
+    "$probe" >/dev/null 2>&1
+    rc=$?
+    case "$rc" in
+      0) return ;;
+      24|28)
+        hard_missing "inotify 实例额度已耗尽（errno=$rc）：systemd 会在初始化阶段直接退出（宿主调大 fs.inotify.max_user_instances）"
+        return
+        ;;
+      *)
+        hard_missing "无法判定 inotify 额度（探测返回 $rc）：判定手段自身失败，按未通过处理（要跳过自检请设 FNOS_DOCKER_SKIP_PRECHECK=1）"
+        return
+        ;;
+    esac
+  fi
+
+  # 兜底：容器内没有 helper 时用 python3 -S + ctypes 调 libc（标准库）
+  # **必须加 -S**：fnOS 镜像的 site-packages 扫描让 `python3 -c pass` 要 ~22s，
+  # 而 `python3 -S -c pass` 只要 ~10ms（自检预算 <1s 的关键）
+  if ! command -v python3 >/dev/null 2>&1; then
+    hard_missing "无法判定 inotify 额度：容器内既没有 fnos-inotify-check 也没有 python3（要跳过自检请设 FNOS_DOCKER_SKIP_PRECHECK=1）"
+    return
+  fi
+  python3 -S -c '
+import ctypes, os, signal, sys
+
+def _timeout(signum, frame):
+    raise TimeoutError()
+
+signal.signal(signal.SIGALRM, _timeout)
+signal.alarm(3)
+try:
+    libc = ctypes.CDLL("libc.so.6", use_errno=True)
+    fn = getattr(libc, "inotify_init1", None) or libc.inotify_init
+    fd = fn(0)
+    if fd >= 0:
+        os.close(fd)
+        sys.exit(0)
+    e = ctypes.get_errno()
+    sys.exit(24 if e == 24 else 28 if e == 28 else 2)
+except TimeoutError:
+    sys.exit(3)
+except Exception:
+    sys.exit(2)
+' >/dev/null 2>&1
+  rc=$?
+  case "$rc" in
+    0) ;;
+    24|28)
+      hard_missing "inotify 实例额度已耗尽（errno=$rc）：systemd 会在初始化阶段直接退出（宿主调大 fs.inotify.max_user_instances）"
+      ;;
+    *)
+      hard_missing "无法判定 inotify 额度（探测返回 $rc）：判定手段自身失败，按未通过处理（要跳过自检请设 FNOS_DOCKER_SKIP_PRECHECK=1）"
+      ;;
+  esac
+}
+
+# ---- 软性 1：设备透传（容器内存在块设备节点） ----
+check_devices() {
+  for p in "$DEV_DIR"/nvme* "$DEV_DIR"/sd* "$DEV_DIR"/vd* "$DEV_DIR"/zd* "$DEV_DIR"/xvd*; do
+    if [ -b "$p" ]; then
+      return
+    fi
+  done
+  soft_missing "没有透传任何块设备：fnOS 看不到存储卷（用 --device 透传专属盘）"
+}
+
+# ---- 软性 2：/sys/block 掩码（掩码是独立挂载点；未挂载会把宿主所有盘当成自己的存储） ----
+check_mask() {
+  if mounted /sys/block; then
+    return
+  fi
+  soft_missing "/sys/block 未做掩码挂载：fnOS 会把宿主所有盘当成自己的存储并判损坏（bind 掩码目录到 /sys/block）"
+}
+
+# ---- 软性 3：写热点卷（pgdata / logs / www） ----
+check_volumes() {
+  for mp in /var/lib/postgresql/15/main /var/log /usr/trim/www; do
+    if ! mounted "$mp"; then
+      soft_missing "$mp 未挂独立卷：写热点会走 overlay copy-up，首启变慢（pgdata/logs/www 各挂一个卷）"
+    fi
+  done
+}
+
+run_checks() {
+  check_cgroup
+  check_caps
+  check_inotify
+  check_devices
+  check_mask
+  check_volumes
+}
+
+# ---- CMD 语义：systemd 参数 vs 用户命令 ----
+is_systemd_key() {
+  case "$1" in
+    log-level|log-target|log-color|log-location|unit|systemd.unit|systemd.*|\
+    default-standard-output|default-standard-error|show-status|deserialize|\
+    switched-root|machine-id|service-watchdogs|confirm-spawn|emergency-action|\
+    crash-chvt|show-cursor|utmp) return 0 ;;
+  esac
+  return 1
+}
+
+is_systemd_args() {
+  [ $# -eq 0 ] && return 0
+  a=$1
+  case "$a" in
+    --*=*) key="${a#--}"; key="${key%%=*}"; is_systemd_key "$key" && return 0 ;;
+    *=*)   key="${a%%=*}"; is_systemd_key "$key" && return 0 ;;
+  esac
+  return 1
+}
+
+fallback_to_systemd() {
+  sayw "[fnos-docker-entry] 自检异常，回退直接启动 systemd：$1"
+  if [ -x "$SYSTEMD" ]; then
+    FINALIZED=1
+    exec "$SYSTEMD" "$@"
+  fi
+  sayw "[fnos-docker-entry] 找不到 $SYSTEMD，无法启动"
+  exit 1
+}
+
+# ---- 落盘：同目录 mktemp → 写自己拥有的普通文件 → mv -f 就位（rename 不跟随符号链接） ----
+write_log() {
+  [ -n "$REPORT" ] || return 0
+  [ -d "$LOGDIR" ] || return 0
+  if [ -L "$LOG" ]; then
+    sayw "[fnos-docker-entry] 警告：$LOG 是符号链接，跳过落盘"
+    return 0
+  fi
+  tmp=$(mktemp "$LOGDIR/.fnos-precheck.XXXXXX" 2>/dev/null) || return 0
+  if printf '%s' "$REPORT" > "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$LOG" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+  else
+    rm -f "$tmp" 2>/dev/null
+  fi
+  return 0
+}
+
+main() {
+  now_ms
+  t0=$NOW_MS
+
+  if [ ! -x "$SYSTEMD" ]; then
+    sayw "[fnos-docker-entry] 找不到 $SYSTEMD（镜像不完整？）"
+    exit 1
+  fi
+
+  if [ -n "${FNOS_DOCKER_SKIP_PRECHECK:-}" ]; then
+    emit "[fnos-docker-entry] 自检已跳过（FNOS_DOCKER_SKIP_PRECHECK=1）"
+    write_log
+    FINALIZED=1
+    exec "$SYSTEMD" "$@"
+  fi
+
+  # 用户覆盖了 CMD（传入非 systemd 参数）→ 直接执行用户命令，不做前提自检
+  if ! is_systemd_args "$@"; then
+    exec "$@"
+  fi
+
+  run_checks || fallback_to_systemd "检查过程异常"
+
+  now_ms
+  t1=$NOW_MS
+  el=$(( t1 - t0 ))
+
+  if [ -n "$MISSING" ]; then
+    emit "[fnos-docker-entry] 启动前提不满足，fnOS 无法启动。以下是缺失项与补法："
+    while IFS= read -r l; do
+      [ -n "$l" ] && emit "  - $l"
+    done <<EOF
+$MISSING
+EOF
+    emit "[fnos-docker-entry] 退出码 $EX_CONFIG（EX_CONFIG：宿主前提/配置未满足）"
+    write_log
+    FINALIZED=1
+    exit "$EX_CONFIG"
+  fi
+
+  if [ -n "$WARNINGS" ]; then
+    emit "[fnos-docker-entry] 软性前提未满足（fnOS 仍会启动，但相关功能受限）："
+    while IFS= read -r l; do
+      [ -n "$l" ] && emit "  - $l"
+    done <<EOF
+$WARNINGS
+EOF
+  fi
+
+  emit "[fnos-docker-entry] 自检通过（自检耗时 ${el}ms），启动 fnOS"
+  if [ "$el" -gt 1000 ]; then
+    # 正常宿主上本自检约几十~几百毫秒；显著超标通常是宿主负载/存储抖动
+    emit "[fnos-docker-entry] 提示：自检耗时超过 1s 预算（宿主负载或存储较慢时属正常现象，不影响启动）"
+  fi
+  write_log
+  FINALIZED=1
+  exec "$SYSTEMD" "$@"
+}
+
+# wrapper 自身异常（未预期错误）→ fallback，绝不因自检机制把启动搞挂
+trap 'rc=$?; if [ "$FINALIZED" = 0 ]; then fallback_to_systemd "wrapper 异常退出(rc=$rc)"; fi' EXIT
+
+main "$@"

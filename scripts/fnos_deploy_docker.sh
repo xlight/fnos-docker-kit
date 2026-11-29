@@ -168,9 +168,10 @@ do_install() {
     fi
     for v in $VOLUMES; do vol_args="$vol_args -v $v"; done
     # shellcheck disable=SC2086
+    # **不覆盖入口**：镜像的 ENTRYPOINT 就是启动前置自检 wrapper（缺前提时给"人话"而不是静默 255）
+    #   → 覆盖成 systemd 会把自检绕过去（设计 D1 / task 1.4c）✓
     docker create --name "$NAME" \
       --hostname "$HOSTNAME_" \
-      --entrypoint /lib/systemd/systemd \
       --stop-signal SIGRTMIN+3 \
       --tmpfs /tmp \
       -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
@@ -189,6 +190,22 @@ do_install() {
   fi
   if [ "$NO_START" = 0 ]; then
     docker start "$NAME" >/dev/null 2>&1 || true
+    # ---- 启动前置自检的结果（task 2.5）----
+    # EX_CONFIG(78) = 宿主前提未满足（镜像自检 wrapper 判定）→ 点名缺项 + 附证据，
+    # 而不是只报"起不来"；其它非零退出码按普通启动失败处理 ✓
+    sleep 2
+    ec="$(docker inspect -f '{{.State.ExitCode}}' "$NAME" 2>/dev/null || echo 0)"
+    if [ "$ec" = 78 ]; then
+      echo "!! 宿主前提未满足（容器以 EX_CONFIG=78 退出）：镜像的启动前置自检未通过，缺项与补法如下"
+      echo "-- 容器 stdout/stderr（尾部 30 行）--"
+      docker logs "$NAME" 2>&1 | tail -30
+      echo "-- 容器内 /var/log/fnos-startup-precheck.log --"
+      docker exec "$NAME" sh -c 'cat /var/log/fnos-startup-precheck.log 2>/dev/null' 2>&1 | tail -30 || true
+      die "宿主前提未满足（前提清单：toolchain/docs/fnos-docker-prereqs.md）"
+    elif [ "$ec" != 0 ]; then
+      echo "!! fnOS 启动失败（容器退出码=$ec）"
+      docker logs "$NAME" 2>&1 | tail -30
+    fi
   fi
   # fnOS 内置 Docker 默认停用（容器内无 dockerd；--enable-fnos-docker 取消）
   # 注：镜像内是实体 unit 文件，systemctl mask 拒绝覆盖，改用 disable + .bak（社区验证法）
@@ -255,8 +272,15 @@ smoke() {
 do_uninstall() {
   need_root
   echo "== 停止并删除容器 $NAME"
-  docker stop "$NAME" >/dev/null 2>&1 || true
-  docker rm "$NAME" >/dev/null 2>&1 || true
+  # 注意：宿主 docker 偶尔会出现"收不到 exit event"的卡死容器
+  #   （`docker stop` 报 cannot stop container ... did not receive an exit event ✓，
+  #    此时 `docker rm` 也会因 container is running 失败 ✓）
+  # → 给 systemd 足够的优雅停机时间（-t 60 ✓，默认 10s 对首启中的 fnOS 太短 ✓）
+  # → 再用 `rm -f` 兜底（对卡死容器也生效 ✓），并在失败时明确报错（不再静默吞掉 ✓）
+  docker stop -t 60 "$NAME" >/dev/null 2>&1 || true
+  if ! docker rm -f "$NAME" >/dev/null 2>&1; then
+    echo "   WARN: 删除容器 $NAME 失败（宿主 docker 卡死态？）：$(docker rm -f "$NAME" 2>&1 | tail -1)"
+  fi
   echo "== 删除专属掩码目录"
   DOCKER_NAME="$NAME" bash "$SCRIPT_DIR/stor-mask-docker.sh" rollback >/dev/null 2>&1 || true
   if [ "$RMI" = 1 ]; then

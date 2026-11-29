@@ -21,10 +21,15 @@
 # 验证：systemctl show trim_nginx -p TimeoutStartUSec -> 15min；NRestarts -> 0
 services:
   fnos-dockermode:
-    image: fnos-dockermode:1.2.0701-fix
+    image: ${FNOS_DOCKER_IMAGE:-xlight/fnos-dockermode:latest}
     container_name: fnos-dm-test
     hostname: fnos-docker
-    entrypoint: /lib/systemd/systemd
+    # **不覆盖 entrypoint**：镜像自带启动前置自检 wrapper（缺宿主前提时逐条点名并退出 78，
+    #   而不是静默 255）。前提清单见 toolchain/docs/fnos-docker-prereqs.md。
+    # 宿主前提（硬性）：/sys/fs/cgroup 可写（下面已挂 rw + cgroup: host）、CAP_SYS_ADMIN
+    #   （下面 cap_add 里有）、宿主 inotify 实例额度未耗尽。
+    # 宿主前提（软性）：设备透传（下面 devices）、/sys/block 掩码（下面 bind）、
+    #   pgdata/logs/www 三个卷（下面 volumes）。
     stop_signal: SIGRTMIN+3
     tmpfs:
       - /tmp
@@ -42,8 +47,9 @@ services:
         volume:
           nocopy: true
     # 存储透传：专属块设备（示例为测试 zvol；生产用 nvmet 导出的 nvme 设备）
+    #   用 FNOS_DOCKER_DEVICE 覆盖成你自己的专属盘（普通 Docker 宿主可用 /dev/loopN 之类试跑）
     devices:
-      - /dev/zd144
+      - ${FNOS_DOCKER_DEVICE:-/dev/zd144}
     ports:
       - "15667:5666"
     cgroup: host

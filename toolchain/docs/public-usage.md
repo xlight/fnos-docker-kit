@@ -33,13 +33,45 @@ LXC（需 PVE 宿主）：
 sudo bash fnos_deploy.sh install <ctid> --image ./image.raw --storage <你的PVE存储池>
 ```
 
-Docker（任意 Docker 宿主，见 `fnos_docker_compose.yml` 注释）：
+Docker（需一台**能跑 systemd 容器**的宿主 ✓；见 `fnos_docker_compose.yml` 注释）：
 
 ```bash
 sudo bash ../scripts/fnos_deploy_docker.sh install <name> --port <宿主端口>
 ```
 
-专属存储（可选）：用 `stor-manage.sh`（LXC）或 `stor-manage-docker.sh`（Docker）
+### 2.1 Docker 的最小参数集
+
+fnOS 是**整机镜像**（systemd 作 PID 1 ✓），不是普通应用容器 ✓ → 启动要宿主给足前提 ✓。
+最小参数集（缺一项 → 启动前置自检会点名并退出 78 ✓）：
+
+| 类别 | 参数 | 为什么 |
+| --- | --- | --- |
+| cgroup 可写 | `-v /sys/fs/cgroup:/sys/fs/cgroup:rw` + `--cgroupns=host` | systemd 无条件要写 cgroup 层级 |
+| 能力 | `--cap-add SYS_ADMIN`（或 `--privileged`） | 挂载/建节点需要 |
+| 设备透传 | `--device /dev/<你的专属盘>` | fnOS 的存储栈要独占块设备 |
+| 掩码 | bind 掩码目录到 `/sys/block` | 不掩码 → fnOS 把宿主所有盘当成自己的存储并判损坏 |
+| 三个卷 | pgdata / `/var/log` / `/usr/trim/www` 各一个 | 避开 overlay copy-up（首启慢、占宿主盘） |
+| 停机信号 | `--stop-signal SIGRTMIN+3` | systemd 的正确停机信号 |
+
+前提清单的单一来源：[fnos-docker-prereqs.md](fnos-docker-prereqs.md) ✓
+（镜像 LABEL `org.fnos.docker.requires.*` 与它一致 ✓，CI 会比对 ✓）。
+
+### 2.2 两条路径的区分
+
+- **整机路径（无专属存储）** ✓：只用上面的最小参数集 + `-p 5666:5666` ✓ →
+  fnOS 本体可用 ✓，但**没有存储卷**（fnOS 装不了应用/共享）✓。
+  普通 Docker 宿主只能走这条 ✓。
+- **专属存储路径** ✓：要**专用块设备**（ZFS zvol / nvme 透传 ✓）✓ →
+  需要 **ZFS/PVE 这类能造专属块设备的宿主** ✓；普通 Docker 宿主做不到 ✓
+  （`--device` 只能透传宿主已有的盘 ✓ → 那会把宿主在用的盘暴露给 fnOS ✓，不要这么做 ✓）。
+  预建存储栈用 `stor-manage-docker.sh` ✓。
+
+> 原文的"任意 Docker 宿主"是过度承诺 ✓ —— 准确说法是：
+> **整机路径：任何能跑 systemd 容器的 Docker 宿主 ✓；专属存储路径：需要 ZFS/PVE ✓。**
+
+### 2.3 专属存储（可选）
+
+用 `stor-manage.sh`（LXC）或 `stor-manage-docker.sh`（Docker）
 在宿主预建存储栈，再透传给容器。**永远不要把宿主系统盘或别人在用的盘透传进容器。**
 
 ## 3. 自测
@@ -50,6 +82,47 @@ bash tests/pipeline_test.sh   # 编排器（无需容器）
 ```
 
 缺 fixture 时测试会明确告诉你先跑 `fnos_iso.py extract` 生成，而不是报含糊的失败。
+
+### 3b. 启动契约的公开回归
+
+```bash
+bash toolchain/tests/run.sh              # 统一入口：bats 回归 + 静态断言（不需 docker、不需 privileged）
+bash toolchain/tests/run.sh --with-e2e   # 再跑实跑验收（需 docker；部分步骤需 cgroup 写权限）
+```
+
+- `toolchain/tests/startup-precheck-test.bats` —— 启动前置自检的 16 条用例 ✓
+  （用"假根" + shim ✓ → 不碰真环境 ✓ → **不需要 privileged** ✓）。
+- `toolchain/tests/startup-contract-static-test.sh` —— 入口指向 wrapper ✓ / 清单含资产 ✓ /
+  部署脚本与 compose **不覆盖入口** ✓ / 前提文案一致 ✓ / 镜像 LABEL 与清单一致 ✓。
+- `toolchain/tests/check-image-refs.py` —— 公开内容里的镜像引用在 Hub 上**真实存在** ✓
+  （**404 才失败 ✓**，网络抖动只告警 ✓）。
+- `toolchain/tests/check-image-labels.py` —— 镜像 LABEL 的宿主前提与
+  [fnos-docker-prereqs.md](fnos-docker-prereqs.md) 逐条比对 ✓。
+
+## 3c. 怎么确认容器"真的就绪"
+
+```bash
+docker exec <容器> systemctl is-system-running     # running / degraded 即 systemd 起来了
+docker exec <容器> systemctl is-active trim_nginx  # active
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5666/   # 200 才算就绪
+```
+
+> **`docker ps` 显示 `Up` 不代表就绪** ✓ —— 首启要 wipe+回填 `www` ✓；
+> 镜像**没有 `HEALTHCHECK`** ✓（`docker import --change` 不支持该指令 ✓）→ 以 Web 200 为准 ✓。
+> 带 pgdata/logs/www 三个卷时，实测从容器起来到 Web 200 约 **57–74 秒** ✓；
+> 不带卷会慢一个量级 ✓（写热点走 overlay copy-up ✓）。
+
+## 3d. 宿主 Docker 环境的已知坑（实测，非本项目缺陷）
+
+| 现象 | 处理 |
+|---|---|
+| `docker run --rm` 挂住不返回（清理阶段 ✓） | 改用 `docker create` + `docker start -a` ✓（部分 daemon 有 reap 异常 ✓） |
+| `docker stop` 报 `did not receive an exit event` ✓ | 容器在**首启未完成**时被 stop ✓ → daemon 收不到退出事件 ✓；用 `docker stop -t 60` + `docker rm -f` ✓，失败要人工介入 ✓（可能要重启 daemon ✓） |
+| 容器内 `/tmp` 里的脚本 `Permission denied` ✓ | 容器 `/tmp` 常挂 **noexec** ✓ → 换 `/root` 或挂载目录 ✓ |
+| `sudo` 跑脚本后找不到 `~/xxx` ✓ | sudo 默认清环境（`HOME=/root` ✓）→ 显式传 `sudo -n env VAR=...` ✓ 或在脚本里写绝对路径 ✓ |
+| `docker commit` 报 `No such container` ✓ | commit 的对象是**容器** ✓ → `docker create` 后再 commit ✓ |
+| `docker import --change` 不认 `HEALTHCHECK` ✓ | import 只支持部分指令 ✓ → 就绪判定用 Web 200 ✓ |
+| 首启特别慢 ✓ | docker data-root 在机械盘 ✓ → 把 data-root 挪到 SSD ✓ |
 
 ## 4. 边界（必读）
 
