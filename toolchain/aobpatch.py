@@ -292,7 +292,7 @@ def process_patch(rootfs, p, fh=None):
     return rec, ok
 
 
-def process_patch_check(rootfs, p, fh=None, fallback=False):
+def process_patch_check(rootfs, p, fh=None):
     """只检查（不写）：版本锚点 / 命中数是否匹配 / 是否已打过。"""
     path = os.path.join(rootfs, p["file"])
     rec = {"id": p["id"], "file": p["file"], "expect": p.get("expect", 1)}
@@ -306,9 +306,6 @@ def process_patch_check(rootfs, p, fh=None, fallback=False):
         st = _file_state(data, h)
         rec["file_state"] = st
         if st == "unknown":
-            if fallback:
-                rec["status"] = "skipped"; rec["reason"] = "unknown-hash-fallback"
-                return rec, True   # 预检放行；apply 阶段 fh=None，按特征命中即打 ✓
             rec["status"] = "unknown-file-hash"; return rec, False
     pat = parse_pattern(p["match"])
     lo, hi = 0, len(data)
@@ -381,7 +378,7 @@ def run(rootfs, patchset, write, only="all", include_disabled=False, best_effort
                                 fallback=fallback, force_unverified=force_unverified)
     if write:
         # 阶段一：全量预检（不写）。任一失败则**不写任何文件**（不产出半成品）。
-        checks = [process_any(rootfs, p, False, fh, fallback) for p in active]
+        checks = [process_any(rootfs, p, False, fh) for p in active]
         if not all(ok for _, ok in checks):
             report["phase"] = "precheck-failed"
             report["patches"] = [r for r, _ in checks]
@@ -390,7 +387,7 @@ def run(rootfs, patchset, write, only="all", include_disabled=False, best_effort
     allok = True
     for p in active:
         # 应用阶段跳过整文件哈希门（预检已判定该文件为原版；逐条打完后文件即"中间态"）。
-        rec, ok = process_any(rootfs, p, write, None if write else fh, fallback)
+        rec, ok = process_any(rootfs, p, write, None if write else fh)
         report["patches"].append(rec)
         allok = allok and ok
     report["phase"] = "applied" if write else "checked"
@@ -451,10 +448,10 @@ def _run_best_effort(rootfs, report, active, fh, write, fallback=False, force_un
     return report
 
 
-def process_any(rootfs, p, write, fh=None, fallback=False):
+def process_any(rootfs, p, write, fh=None):
     if p.get("kind", "aob") == "text":
         return process_text_patch(rootfs, p) if write else process_text_patch_check(rootfs, p)
-    return process_patch(rootfs, p, fh) if write else process_patch_check(rootfs, p, fh, fallback)
+    return process_patch(rootfs, p, fh) if write else process_patch_check(rootfs, p, fh)
 
 
 def _expand_files(rootfs, pattern):
@@ -493,19 +490,14 @@ def process_text_patch(rootfs, p):
     rec["files"] = []
     allok = True
     any_applied = False
-    matched = 0
-    stale = 0
     for path in files:
         fr = {"file": os.path.relpath(path, rootfs)}
         data = bytearray(open(path, "rb").read())
         fr["input_sha256"] = hashlib.sha256(data).hexdigest()
         n_find = data.count(find)
         if n_find == 0:
-            if data.count(to):
-                fr["status"] = "already"; matched += 1
-            else:
-                # hashed www 资产在 OTA 覆盖后可能多版本共存：旧文件没有目标串是正常的
-                fr["status"] = "not-found"; stale += 1
+            fr["status"] = "already" if data.count(to) else "not-found"
+            allok = allok and fr["status"] == "already"
         elif n_find != p.get("expect", 1):
             fr["status"] = "expect-mismatch(%d!=%d)" % (n_find, p.get("expect", 1))
             allok = False
@@ -518,15 +510,11 @@ def process_text_patch(rootfs, p):
                 fr["output_sha256"] = hashlib.sha256(data).hexdigest()
                 fr["status"] = "applied"
                 any_applied = True
-                matched += 1
                 if p.get("mirror"):
                     m = _mirror_zip(rootfs, p["mirror"], path)
                     fr["mirror"] = m
                     allok = allok and m.get("ok", False)
         rec["files"].append(fr)
-    allok = allok and matched > 0   # 所有文件都 not-found 才是真的失配
-    if stale and allok:
-        rec["ignored_stale_files"] = stale
     rec["status"] = "failed" if not allok else ("applied" if any_applied else "already")
     return rec, allok
 
@@ -539,26 +527,19 @@ def process_text_patch_check(rootfs, p):
         rec["status"] = "missing-file"; return rec, False
     rec["files"] = []
     allok = True
-    matched = 0
-    stale = 0
     for path in files:
         fr = {"file": os.path.relpath(path, rootfs)}
         data = open(path, "rb").read()
         fr["input_sha256"] = hashlib.sha256(data).hexdigest()
         n_find = data.count(find)
         if n_find == 0:
-            if data.count(to):
-                fr["status"] = "already"; matched += 1
-            else:
-                fr["status"] = "not-found"; stale += 1
+            fr["status"] = "already" if data.count(to) else "not-found"
+            allok = allok and fr["status"] == "already"
         elif n_find != p.get("expect", 1):
             fr["status"] = "expect-mismatch(%d!=%d)" % (n_find, p.get("expect", 1)); allok = False
         else:
-            fr["status"] = "ready"; matched += 1
+            fr["status"] = "ready"
         rec["files"].append(fr)
-    allok = allok and matched > 0
-    if stale and allok:
-        rec["ignored_stale_files"] = stale
     rec["status"] = "ready" if allok else "failed"
     return rec, allok
 
