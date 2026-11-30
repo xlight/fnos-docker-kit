@@ -213,10 +213,15 @@ case "$CMD" in
     [ -n "$DST" ] || die "用法: $0 stage <暂存目录>"
     stage_build "$DST"
     desensitize "$DST"
-    gen_index "$DST"
+    # 索引基线**显式指定**为私有缓存副本（它就是公开仓基线的镜像 ✓）：
+    #   否则 sudo 下 HOME=/root → index_builder 找不到 ~/fnos-docker-kit → 无基线重建
+    #   → 产出 revision=1 且没有 source_commit 的索引 ✗（实测踩过 ✓）
+    INDEX_BASE_FILE="$REPO_ROOT/toolchain/patches/index.json" gen_index "$DST"
     assert_required_files "$DST"
     leak_scan "$DST"
-    write_private_index "$DST"
+    # 预览模式**不回写**私有索引副本：
+    #   否则一次预览就可能把 revision/source_commit 冲掉 ✗（基线缺失时尤其危险 ✓）
+    log "预览模式：私有索引副本**未回写**（避免冲掉 revision/source_commit ✗）"
     log "STAGE_HASH=$(tree_hash "$DST")"
     [ -n "${STAGE_KEEP:-}" ] || true
     ;;
