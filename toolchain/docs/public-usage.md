@@ -74,6 +74,63 @@ fnOS 是**整机镜像**（systemd 作 PID 1 ✓），不是普通应用容器 �
 用 `stor-manage.sh`（LXC）或 `stor-manage-docker.sh`（Docker）
 在宿主预建存储栈，再透传给容器。**永远不要把宿主系统盘或别人在用的盘透传进容器。**
 
+### 2.4 端口映射与外部硬盘（细节）
+
+**默认端口**（fnOS 出厂值；需在 `docker run -p` / compose `ports:` 中映射）：
+
+| 服务 | 容器端口 | 协议 | 备注 |
+| --- | --- | --- | --- |
+| Web 管理 | `5666` | TCP | 主入口；HTTPS 通常 `5667`（以 WebUI 设置为准） |
+| SSH / SFTP | `22` | TCP | 建议映射到宿主 `2222`，避免和 PVE 自带 sshd 冲突 |
+| SMB / CIFS | `445`（兼容 `139`） | TCP | NetBIOS 名称/数据报另需 UDP `137/138` |
+| WebDAV | `5005` / `5006` | TCP | HTTP / HTTPS；WebDAV 需在 WebUI 手动开启 |
+| FTP / FTPS | `21` + `55536–55899` | TCP | 控制端口 + 被动模式数据端口范围；NAT 后要整段映射 |
+| DLNA | `8200` + `1900` | TCP + UDP | `1900` 是 SSDP 发现，只映射 8200 客户端搜不到设备 |
+| NFS（默认不启用） | `2049` | TCP/UDP | 镜像已 mask NFS 服务，避免多容器 nfsd 死锁；仅供排障 |
+
+完整 `docker run` 示例：
+
+```bash
+docker run -d --name fnos \
+  --privileged --cgroupns=host \
+  -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+  -p 5666:5666 -p 2222:22 \
+  -p 445:445 -p 139:139 \
+  -p 5005:5005 -p 5006:5006 \
+  -p 21:21 -p 55536-55899:55536-55899 \
+  -p 8200:8200 -p 1900:1900/udp \
+  xlight/fnos-dockermode:1.2.1102-ota
+```
+
+> 端口映射 ≠ 服务启用：SMB/FTP/DLNA/SSH 的开关由 fnOS WebUI 控制；WebDAV 默认需手动开启。
+> FTP 是明文协议；SMB/DLNA/SSH 不建议直接暴露公网，请限制在 LAN/VLAN 或防火墙后。
+
+**挂载外部硬盘（USB / 外接盘）**
+
+fnOS 把外部盘当作存储设备管理：先让容器看到块设备，再在 fnOS 里挂载/初始化。
+
+- **privileged（默认）**：宿主 `/dev` 完整带进容器，USB 盘热插拔后通常直接可见：
+
+  ```bash
+  lsblk -o NAME,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINTS | grep -v loop
+  sudo docker exec fnos sh -c 'ls /dev/sd* /dev/disk/by-id/ 2>/dev/null'
+  sudo docker exec fnos sh -c 'mkdir -p /vol1/usb1 && mount /dev/sdX1 /vol1/usb1'
+  ```
+
+  再在 WebUI「存储空间 / 外部设备」里挂到 `/vol1/...` 或初始化为 fnOS 卷。
+
+- **compose cap 白名单**：在 `devices:` 加稳定路径（by-id / by-uuid）：
+
+  ```yaml
+  devices:
+    - /dev/disk/by-id/usb-WD_Elements_3531544B-0:0
+  ```
+
+  `--device` / compose `devices` 是**静态**的：启动后新插的盘需重启容器；热插拔用 privileged。
+
+**红线**：只透传你自己的外接盘；绝不透传宿主系统盘、PVE LVM、别的 VM/CT 的盘。
+设备名会漂移，优先 by-id/by-uuid；拔盘前 `sync`/WebUI 安全弹出；WebUI「初始化」会清盘。
+
 ## 3. 自测
 
 ```bash
