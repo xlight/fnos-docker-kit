@@ -148,7 +148,7 @@ n_applied=$($PY -c "import json;print(sum(1 for p in json.load(open('$W/r2.json'
 [ "$n_applied" = "0" ] && ok "重复 apply 全部 already（幂等）" || no "重复 apply 仍有 $n_applied 条 applied"
 $PY - "$W/r1.json" "$W/r2.json" <<'PYEOF' && ok "tpk-perm 新条目：r1 applied、r2 already（幂等重放，真值=补丁集）" || no "tpk-perm 新条目状态异常"
 import json, sys
-mine = {"trim_app_center#tpk-walk-0644->0755", "trim_app_center#downloads-mkdir-0750->0755"}
+mine = {"trim_app_center#tpk-walk-0644->0755", "trim_app_center#downloads-mkdir-0750->0755", "trim_app_center#mkdirtemp-0700->0755"}
 def pick(f):
     d = json.load(open(f))
     return {p["id"]: p.get("status") for p in d["patches"] if p["id"] in mine}
@@ -239,15 +239,18 @@ PYEOF
 echo "== 6) tpk-perm 新条目定向：锚点失败即停 + expect-mismatch 失败即停 =="
 # 6a) 锚点方向（真值=补丁集 file_hashes）：篡改 P1 特征 -> 整文件哈希偏离 orig/patched -> 失败即停
 mk_tree "$T"
-if $PY - "$T/usr/trim/bin/trim_app_center" <<'PYEOF'
-import sys
-p = sys.argv[1]
+if $PY - "$PATCHSET" "$T/usr/trim/bin/trim_app_center" <<'PYEOF'
+import json, sys
+ps = json.load(open(sys.argv[1]))
+p1 = [p for p in ps["patches"] if p["id"] == "trim_app_center#tpk-walk-0644->0755"][0]
+pat = bytes.fromhex(p1["match"].replace(" ", ""))
+p = sys.argv[2]
 data = bytearray(open(p, "rb").read())
-i = data.find(bytes.fromhex("b9a4010000e8"))
+i = data.find(pat)
 assert i >= 0, "P1 特征缺失（fixture 漂移）"
-data[i + 1] ^= 0xFF          # a4 -> 5b：特征失效且整文件哈希偏离 orig/patched
+data[i + len(pat) // 2] ^= 0xFF   # 特征失效且整文件哈希偏离 orig/patched
 open(p, "wb").write(data)
-print("  (tampered trim_app_center P1 @%#x)" % i)
+print("  (tampered trim_app_center P1 @%#x via %s)" % (i, p1["id"]))
 PYEOF
 then :; else no "6a: 找不到可篡改的 P1 特征"; fi
 b="$(snap "$T")"
@@ -265,6 +268,7 @@ assert d.get("phase") == "precheck-failed" and d.get("ok") is False, d.get("phas
 s = {p["id"]: p.get("status") for p in d["patches"] if p["id"].startswith("trim_app_center#")}
 assert s.get("trim_app_center#tpk-walk-0644->0755") == "unknown-file-hash", s
 assert s.get("trim_app_center#downloads-mkdir-0750->0755") == "unknown-file-hash", s
+assert s.get("trim_app_center#mkdirtemp-0700->0755") == "unknown-file-hash", s
 PYEOF
 # 6b) expect-mismatch 方向：去锚点迷你补丁集（条目仍取自真值补丁集）+ P1 特征出现 2 次
 mk_tree "$T"
@@ -274,10 +278,13 @@ ps = json.load(open(sys.argv[1]))
 mini = {"fnos_version": ps.get("fnos_version"),
         "patches": [p for p in ps["patches"] if p["id"].startswith("trim_app_center#")],
         "file_hashes": {}}   # 去锚点：让命中计数（而非哈希门）成为失败原因
-assert len(mini["patches"]) == 2, mini["patches"]
+assert len(mini["patches"]) >= 2, mini["patches"]
+assert any(p["id"] == "trim_app_center#tpk-walk-0644->0755" for p in mini["patches"]), mini["patches"]
+p1 = [p for p in mini["patches"] if p["id"] == "trim_app_center#tpk-walk-0644->0755"][0]
+pat = bytes.fromhex(p1["match"].replace(" ", ""))
 json.dump(mini, open(sys.argv[2], "w"))
 with open(sys.argv[3], "ab") as f:
-    f.write(bytes.fromhex("b9a4010000e8"))   # 追加一份 P1 特征 -> hits=2 != expect 1
+    f.write(pat)   # 追加一份 P1 特征 -> hits=2 != expect 1
 PYEOF
 then :; else no "6b: 迷你补丁集/篡改样本构造失败"; fi
 b="$(snap "$T")"

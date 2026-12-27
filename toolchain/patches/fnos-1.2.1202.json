@@ -20,7 +20,10 @@
     },
     "usr/trim/bin/trim_app_center": {
       "orig": "77a0e471007881369283ccb7be740f1aaf4fb79e43094216befaf0adc114ed60",
-      "patched": "19667dac38abc34737d38d426a102bef33b902bed566619d69223c87027faa7c"
+      "patched": [
+        "1a74c9710ac0b37e64cf9330949e67bc699ab9a4746a27036ada54249cca97bb",
+        "19667dac38abc34737d38d426a102bef33b902bed566619d69223c87027faa7c"
+      ]
     },
     "usr/trim/bin/liveupdate": {
       "orig": "498413bc560001a60caec3cadd1443f48b05d8f152950d67b53cd6050954eb28",
@@ -690,6 +693,7 @@
     },
     {
       "id": "trim_app_center#tpk-walk-0644->0755",
+      "kind": "aob",
       "file": "usr/trim/bin/trim_app_center",
       "match": "48 85 c9 b9 a4 01 00 00",
       "replace": [
@@ -700,6 +704,20 @@
       ],
       "expect": 1,
       "note": "tpk 解包 chmod(app-user,0644)->0755；1202 call 前置（ff d1），按 test rcx+mov ecx 上下文定位（1102 参照 10868684）"
+    },
+    {
+      "id": "trim_app_center#mkdirtemp-0700->0755",
+      "kind": "aob",
+      "file": "usr/trim/bin/trim_app_center",
+      "match": "bf c0 01 00 00 48 89 c3 48 c7 c0 9c",
+      "replace": [
+        {
+          "find": "c0 01",
+          "to": "ed 01"
+        }
+      ],
+      "expect": 1,
+      "note": "1202 手工安装 .manual-install-N 由 packagesignature.Snapshot 的 os.MkdirTemp 建为 0700 root 且之后无 chmod，run-as: package 无法穿越 → execve install_init EACCES（10237）。改 os.MkdirTemp 内 syscall.Mkdirat 前 mode 常量 0700→0755（vaddr 0x51ad8e：mov edi,0x1c0 → 0x1ed；10B 唯一）。副作用：trim_app_center 内 9 个 MkdirTemp 调用者临时目录均 0755（含 compose 在 /tmp 的 appcenter-compose-*，内部文件 0600）"
     },
     {
       "id": "resmon_service.veth-kind",
@@ -749,14 +767,14 @@
     }
   ],
   "validation": {
-    "ready": 26,
-    "total": 26,
-    "aob_ready": 23,
-    "aob_total": 23,
+    "ready": 27,
+    "total": 27,
+    "aob_ready": 24,
+    "aob_total": 24,
     "variants": {
       "ota-1.2.1202": {
-        "ready": 26,
-        "total": 26
+        "ready": 27,
+        "total": 27
       }
     },
     "manual": [],

@@ -1114,8 +1114,10 @@ def _active_fstab_lines(rootfs):
 def _trim_app_center_patched(rootfs):
     """tpk 安装权限修复（appcenter-tpk-perm D5）：trim_app_center 是否处于 patched 态。
 
-    以 rootfs 内烘焙补丁集的 file_hashes 为锚（整文件 sha256 ∈ patched 集为 True，
-    orig/未知为 False）——版本绑定留在 JSON，本文件保持版本无关。
+    以 rootfs 内烘焙补丁集的 file_hashes 为锚：整文件 sha256 == patched 列表**首项**（最新终态）
+    为 True；空列表 / orig / 未知（含中间态）为 False——版本绑定留在 JSON，本文件保持版本无关。
+    首项=最新终态的约定与 scripts/fnos-appcenter-perm-shim.sh 的 anchor() 一致：1202 的
+    patched 列表 [新终态, 中间终态] 中只有首项算健康（0800/1102 为单值，vals[0] 等价原行为）。
     旧镜像补丁集无该条目 → False（重跑 stage_patch 刷入新补丁集后即修复）。"""
     binp = os.path.join(rootfs, "usr/trim/bin/trim_app_center")
     if not os.path.exists(binp):
@@ -1134,7 +1136,7 @@ def _trim_app_center_patched(rootfs):
             continue
         vals = h.get("patched")
         vals = [vals] if isinstance(vals, str) else list(vals or [])
-        if sha in vals:
+        if vals and sha == vals[0]:
             return True
     return False
 

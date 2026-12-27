@@ -157,6 +157,20 @@ finally:
 # 10) ssh.socket 启用软链清理 + 状态门（fnos-lxc-ssh-socket-fix）
 sd = tempfile.mkdtemp(prefix="pipe-sshfix-")
 try:
+    def _mk_units(root):
+        # 消费者清单静态校验（fnos-lib-consumers，2026-11-19 引入）：假树需带清单列出的 unit 文件
+        _cons = os.path.join(TC, "fnos-lib-consumers")
+        if not os.path.exists(_cons):
+            return
+        _units = [ln.split()[0] for ln in open(_cons, encoding="utf-8")
+                  if ln.strip() and not ln.startswith("#")]
+        _d = os.path.join(root, "etc/systemd/system")
+        os.makedirs(_d, exist_ok=True)
+        for _u in _units:
+            _p = os.path.join(_d, _u)
+            if not os.path.exists(_p):
+                open(_p, "w").write("")
+
     sr = os.path.join(sd, "rootfs-dirty")
     os.makedirs(os.path.join(sr, "usr/trim/etc"))
     open(os.path.join(sr, "usr/trim/etc/version"), "w").write("1.2.0800")
@@ -173,6 +187,7 @@ try:
                "file_hashes": {"usr/trim/bin/trim_app_center":
                                {"orig": "0", "patched": th}}}, open(eps, "w"))
     shim_stub = os.path.join(sd, "mount-shim-stub"); open(shim_stub, "w").write("#!/bin/sh\n")
+    _mk_units(sr)
     (ok if fnos_patch.status(sr).get("ssh.socket not enabled") is False else no)("ssh.socket：带软链 rootfs 检查项 False")
     a_ssh = ns(rootfs=sr, patchset=eps, shim=shim_stub, force=False, no_version_check=False)
     rc_ssh = P.stage_patch(a_ssh)
@@ -182,6 +197,7 @@ try:
     sr2 = os.path.join(sd, "rootfs-clean")
     os.makedirs(os.path.join(sr2, "usr/trim/etc"))
     open(os.path.join(sr2, "usr/trim/etc/version"), "w").write("1.2.0800")
+    _mk_units(sr2)
     (ok if fnos_patch.status(sr2).get("ssh.socket not enabled") is True else no)("ssh.socket：本无软链直接 True")
     log_absent = fnos_patch.apply(sr2, eps, shim_stub, enforce_version=False)
     (ok if any("absent" in l for l in log_absent) else no)("ssh.socket：无软链 apply 记 absent（幂等）")

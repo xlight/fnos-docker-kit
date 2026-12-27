@@ -30,7 +30,8 @@ mk_tree() { # $1=目标 $2=opt-in enabled? (0/1)
     "$t/usr/local/lib" "$t/etc/systemd/system/multi-user.target.wants" \
     "$t/etc/systemd/system/sysinit.target.wants" \
     "$t/etc/systemd/system/timers.target.wants" \
-    "$t/etc/systemd/system/trim_main.service.d"
+    "$t/etc/systemd/system/trim_main.service.d" \
+    "$t/etc/systemd/system/file-version.service.d"
   printf '# fstab\n' > "$t/etc/fstab"
   # boot-tune 健康态：禁用 wait-online（缺该文件 = wait-online none = False）
   mkdir -p "$t/etc/default"
@@ -39,6 +40,11 @@ mk_tree() { # $1=目标 $2=opt-in enabled? (0/1)
     "$t/usr/local/sbin/fnos-nic-fuse.sh" \
     "$t/usr/local/share/fnos-toolchain/aobpatch.py" \
     "$t/usr/local/lib/libfnos-trashshim.so" \
+    "$t/usr/local/lib/fnos-acl-shim.so" \
+    "$t/usr/local/lib/fnos-mountpoint-shim.so" \
+    "$t/etc/systemd/system/trim_main.service.d/zz-acl-shim.conf" \
+    "$t/etc/systemd/system/trim_main.service.d/zzz-mountpoint-shim.conf" \
+    "$t/etc/systemd/system/file-version.service.d/zz-mountpoint-shim.conf" \
     "$t/etc/systemd/system/trim_main.service.d/trashshim.conf" \
     "$t/etc/systemd/system/fnos-dirfd-shim.service" \
     "$t/etc/systemd/system/fnos-aob-www.service" \
