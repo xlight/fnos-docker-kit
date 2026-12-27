@@ -1,6 +1,6 @@
 {
-  "revision": 33,
-  "generated": "2026-12-27T14:26:07Z",
+  "revision": 34,
+  "generated": "2026-12-27T17:37:35Z",
   "versions": {
     "1.2.1000": {
       "patchset": "fnos-1.2.1000.json",
@@ -9,7 +9,7 @@
       "total": 37,
       "status": "ready",
       "validated_at": "2026-11-08T05:57:54Z",
-      "source_commit": "9b81f9f43cfd32c5325f32906b93846bd7718170"
+      "source_commit": "e7cbfefd5a95f24376ce17a18cbb0137c51fecaf"
     },
     "1.2.1010": {
       "patchset": "fnos-1.2.1010.json",
@@ -18,7 +18,7 @@
       "total": 37,
       "status": "ready",
       "validated_at": "2026-11-09T05:00:14Z",
-      "source_commit": "9b81f9f43cfd32c5325f32906b93846bd7718170"
+      "source_commit": "e7cbfefd5a95f24376ce17a18cbb0137c51fecaf"
     },
     "1.2.1011": {
       "patchset": "fnos-1.2.1011.json",
@@ -27,7 +27,7 @@
       "total": 37,
       "status": "ready",
       "validated_at": null,
-      "source_commit": "9b81f9f43cfd32c5325f32906b93846bd7718170"
+      "source_commit": "e7cbfefd5a95f24376ce17a18cbb0137c51fecaf"
     },
     "1.2.1102": {
       "patchset": "fnos-1.2.1102.json",
@@ -36,16 +36,16 @@
       "total": 37,
       "status": "ready",
       "validated_at": null,
-      "source_commit": "9b81f9f43cfd32c5325f32906b93846bd7718170"
+      "source_commit": "e7cbfefd5a95f24376ce17a18cbb0137c51fecaf"
     },
     "1.2.1202": {
       "patchset": "fnos-1.2.1202.json",
-      "sha256": "fd3aa54251b66846594725176451968c0a139bdc1f74153da591bea3d6b22d76",
+      "sha256": "06ddb5c0ed76025846a682744a76f70676a0b2d5e7118dd7e43697955dc70ea6",
       "ready": 27,
       "total": 27,
       "status": "ready",
       "validated_at": null,
-      "source_commit": "9b81f9f43cfd32c5325f32906b93846bd7718170"
+      "source_commit": "e7cbfefd5a95f24376ce17a18cbb0137c51fecaf"
     }
   },
   "samples": {
@@ -122,6 +122,22 @@
       },
       "generated": "2026-11-29T09:13:34Z",
       "asset": "v1.2.1102/fingerprints-1.2.1102.json"
+    },
+    "1.2.1202": {
+      "source": "tier-A",
+      "state": "factory",
+      "files": {
+        "usr/trim/bin/filemanager": "097e42934303e29e42bc309cc34ff1b2092b2a37d12386e8444c93a6d23be144",
+        "usr/trim/bin/liveupdate": "498413bc560001a60caec3cadd1443f48b05d8f152950d67b53cd6050954eb28",
+        "usr/trim/bin/trim_app_center": "77a0e471007881369283ccb7be740f1aaf4fb79e43094216befaf0adc114ed60",
+        "usr/trim/lib/libnfile.so": "a6073af3e9e27b0d209a78dff1d1344993956b49110f8ef65f822ae0a52befc2",
+        "usr/trim/lib/libnperm.so": "4d95190a18ecaa455970672b3106f5ee3e2d7890f16cc335ef519381cdd943b7",
+        "usr/trim/lib/libtrimacl.so": "125b37e38da96cf71638982209fa4ee8dd8bbac62d58225b2b7633db53c4686d",
+        "usr/trim/www/assets/Setting-BDNtuGG3.js": "b1d0f7377ce56058081938cd06bd1a2b90a23bc81876cc12a9bb43ce2ac9898f",
+        "usr/trim/www/assets/index-ChoLSUiy.js": "5102df5f4d959a397bb53914fb47a88a28795b99e65fca390b190d07c55b292d"
+      },
+      "generated": "2026-12-27T14:31:18Z",
+      "asset": "v1.2.1202/fingerprints-1.2.1202.json"
     }
   },
   "coverage": {
@@ -157,6 +173,21 @@
           "usr/trim/bin/liveupdate",
           "usr/trim/bin/resmon_service"
         ]
+      },
+      "1.2.1202": {
+        "covered_files": 0,
+        "total_files": 8,
+        "status": "partial",
+        "missing": [
+          "usr/trim/bin/filemanager",
+          "usr/trim/bin/liveupdate",
+          "usr/trim/bin/network_service",
+          "usr/trim/bin/resmon_service",
+          "usr/trim/bin/trim_app_center",
+          "usr/trim/lib/libnfile.so",
+          "usr/trim/lib/libnperm.so",
+          "usr/trim/lib/libtrimacl.so"
+        ]
       }
     },
     "1.2.1010": {
@@ -185,6 +216,21 @@
         "total_files": 8,
         "status": "ready",
         "missing": []
+      },
+      "1.2.1202": {
+        "covered_files": 0,
+        "total_files": 8,
+        "status": "partial",
+        "missing": [
+          "usr/trim/bin/filemanager",
+          "usr/trim/bin/liveupdate",
+          "usr/trim/bin/network_service",
+          "usr/trim/bin/resmon_service",
+          "usr/trim/bin/trim_app_center",
+          "usr/trim/lib/libnfile.so",
+          "usr/trim/lib/libnperm.so",
+          "usr/trim/lib/libtrimacl.so"
+        ]
       }
     },
     "1.2.1011": {
@@ -217,6 +263,21 @@
         "missing": [
           "usr/trim/bin/liveupdate"
         ]
+      },
+      "1.2.1202": {
+        "covered_files": 0,
+        "total_files": 8,
+        "status": "partial",
+        "missing": [
+          "usr/trim/bin/filemanager",
+          "usr/trim/bin/liveupdate",
+          "usr/trim/bin/network_service",
+          "usr/trim/bin/resmon_service",
+          "usr/trim/bin/trim_app_center",
+          "usr/trim/lib/libnfile.so",
+          "usr/trim/lib/libnperm.so",
+          "usr/trim/lib/libtrimacl.so"
+        ]
       }
     },
     "1.2.1102": {
@@ -248,6 +309,21 @@
         "status": "partial",
         "missing": [
           "usr/trim/bin/liveupdate"
+        ]
+      },
+      "1.2.1202": {
+        "covered_files": 0,
+        "total_files": 8,
+        "status": "partial",
+        "missing": [
+          "usr/trim/bin/filemanager",
+          "usr/trim/bin/liveupdate",
+          "usr/trim/bin/network_service",
+          "usr/trim/bin/resmon_service",
+          "usr/trim/bin/trim_app_center",
+          "usr/trim/lib/libnfile.so",
+          "usr/trim/lib/libnperm.so",
+          "usr/trim/lib/libtrimacl.so"
         ]
       }
     },
@@ -303,6 +379,12 @@
           "usr/trim/lib/libnperm.so",
           "usr/trim/lib/libtrimacl.so"
         ]
+      },
+      "1.2.1202": {
+        "covered_files": 6,
+        "total_files": 6,
+        "status": "ready",
+        "missing": []
       }
     }
   }
