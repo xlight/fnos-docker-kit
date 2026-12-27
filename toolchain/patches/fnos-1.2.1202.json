@@ -16,7 +16,10 @@
     },
     "usr/trim/lib/libtrimacl.so": {
       "orig": "125b37e38da96cf71638982209fa4ee8dd8bbac62d58225b2b7633db53c4686d",
-      "patched": "dc68dd1a7578395cca51b3b720bc0692cf1b8b45754aeaa7908f5f448d3e02e9"
+      "patched": [
+        "92f07404a4c310af029078856e1c7e07c3a6f38e29773cf48eecc5d603a5dbb0",
+        "dc68dd1a7578395cca51b3b720bc0692cf1b8b45754aeaa7908f5f448d3e02e9"
+      ]
     },
     "usr/trim/bin/trim_app_center": {
       "orig": "77a0e471007881369283ccb7be740f1aaf4fb79e43094216befaf0adc114ed60",
@@ -116,16 +119,19 @@
       "expect": 1
     },
     {
-      "id": "libtrimacl.so.b2ab->9cff#22",
+      "id": "libtrimacl.so.is_support_trimacl-ret1#22",
+      "kind": "aob",
       "file": "usr/trim/lib/libtrimacl.so",
-      "match": "89 fe bf b2 ab ff ff e9",
+      "anchor": "is_support_trimacl",
+      "match": "89 f1 31 d2 48 89 fe bf ?? ?? ff ff",
       "replace": [
         {
-          "find": "b2ab",
-          "to": "9cff"
+          "find": "89 f1 31 d2 48 89 fe bf ?? ?? ff ff",
+          "to": "b8 01 00 00 00 c3 90 90 90 90 90 90"
         }
       ],
-      "expect": 1
+      "expect": 1,
+      "note": "is_support_trimacl 恒返回 1（支持的 trimacl 路径）：原实现 tail-jmp faccessat(magic -21582, path, F_OK, flags)，定制内核返回 1=支持/0=不支持；旧 shim 把魔数改成 AT_FDCWD 后普通 faccessat 对存在路径返回 0 → trim_app_center 判 POSIX ACL 路径，/app-center/v2/config/app/authorization-path 报 10702「POSIX ACL paths do not support application authorization or wizard configuration」。改为 mov eax,1; ret；match 同时覆盖原版(b2ab)与旧补丁中间态(9cff)，存量容器可经重放推进到新终态"
     },
     {
       "id": "libtrimacl.so.b8ab->9cff#23",

@@ -161,6 +161,7 @@ PYEOF
 
 echo "== 2) 自愈网：换回原版 -> 重放恢复（比 file_hashes.patched） =="
 cp "$FIXTURE/libnfile.so" "$T/usr/trim/lib/libnfile.so"
+cp "$FIXTURE/libtrimacl.so" "$T/usr/trim/lib/libtrimacl.so"
 $PY "$TC/aobpatch.py" apply --rootfs "$T" --patchset "$PATCHSET" >/dev/null 2>&1
 if $PY - "$PATCHSET" "$T/usr/trim/lib/libnfile.so" <<'PYEOF'
 import json, sys, hashlib
@@ -171,6 +172,15 @@ got = hashlib.sha256(open(p, "rb").read()).hexdigest()
 assert got in want, "got=%s want=%s" % (got, want)
 PYEOF
 then ok "重放后 libnfile.so == file_hashes.patched（声明终态）"; else no "重放未恢复到声明终态"; fi
+if $PY - "$PATCHSET" "$T/usr/trim/lib/libtrimacl.so" <<'PYEOF'
+import json, sys, hashlib
+ps = json.load(open(sys.argv[1])); p = sys.argv[2]
+h = ps["file_hashes"]["usr/trim/lib/libtrimacl.so"]["patched"]
+want = h[0] if isinstance(h, list) else h
+got = hashlib.sha256(open(p, "rb").read()).hexdigest()
+assert got == want, "got=%s want=%s" % (got, want)
+PYEOF
+then ok "重放后 libtrimacl.so == file_hashes.patched 首项（is_support_trimacl 恒 1）"; else no "libtrimacl 重放终态不符"; fi
 
 echo "== 3) 人为改动（由 match 派生）-> 失败即停 =="
 mk_tree "$T"
